@@ -16,14 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import type { PropsWithChildren } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { updateUserSettings } from '../api'
 import { NotificationTab } from '../components/tabs/notification-tab'
+import { useProfile } from '../hooks/use-profile'
 import type { UserProfile } from '../types'
 
 const profile: UserProfile = {
@@ -188,6 +199,10 @@ describe('user settings saves across profile and security', () => {
     expect(
       screen.queryByRole('switch', { name: 'Record IP Address' })
     ).not.toBeInTheDocument()
+    expect(screen.queryByText('Leaderboard Visibility')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('group', { name: 'Leaderboard Visibility' })
+    ).not.toBeInTheDocument()
     fireEvent.change(
       screen.getByRole('spinbutton', { name: 'Reminder threshold (USD)' }),
       { target: { value: '0.0054' } }
@@ -200,6 +215,63 @@ describe('user settings saves across profile and security', () => {
       record_ip_log: false,
     })
   })
+})
+
+describe('profile identity refresh', () => {
+  const originalAuth = useAuthStore.getState().auth
+  const clients: QueryClient[] = []
+
+  afterEach(() => {
+    useAuthStore.setState({ auth: originalAuth })
+    for (const client of clients) client.clear()
+    clients.length = 0
+  })
+
+  it.each([true, false])(
+    'a profile rename invalidates the board and syncs the header only on success=%s',
+    async (success) => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      clients.push(client)
+      client.setQueryData(['dashboard', 'user-leaderboard', 'week'], {
+        entries: [{ display_name: 'Alice' }],
+      })
+      useAuthStore.getState().auth.setUser({ ...profile, role: ROLE.ADMIN })
+      let savedName = 'Alice'
+      vi.spyOn(api, 'get').mockImplementation(async () => ({
+        data: { success: true, data: { ...profile, display_name: savedName } },
+      }))
+      vi.spyOn(api, 'put').mockImplementation(async () => {
+        if (success) savedName = 'Alice Renamed'
+        return {
+          data: { success, message: success ? undefined : 'Save failed' },
+        }
+      })
+      const wrapper = (props: PropsWithChildren) => (
+        <QueryClientProvider client={client}>
+          {props.children}
+        </QueryClientProvider>
+      )
+      const { result } = renderHook(() => useProfile(), { wrapper })
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      let updated = false
+      await act(async () => {
+        updated = await result.current.updateProfile({
+          display_name: 'Alice Renamed',
+        })
+      })
+      expect(updated).toBe(success)
+      expect(
+        client.getQueryState(['dashboard', 'user-leaderboard', 'week'])
+          ?.isInvalidated
+      ).toBe(success)
+      expect(useAuthStore.getState().auth.user?.display_name).toBe(
+        success ? 'Alice Renamed' : 'Alice'
+      )
+      expect(useAuthStore.getState().auth.user?.role).toBe(ROLE.ADMIN)
+    }
+  )
 })
 
 describe('notifications a user receives', () => {

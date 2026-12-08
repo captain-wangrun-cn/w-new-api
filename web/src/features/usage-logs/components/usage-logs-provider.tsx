@@ -24,14 +24,14 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import type { ChannelAffinityInfo } from '../types'
 
-export type LogsViewScope = 'all' | 'self'
+export type LogsViewScope = 'all' | 'self' | 'exclude_self'
 export type LogsViewAccess = 'self' | 'admin' | 'root'
 
 export function resolveLogsViewAccess(
   role: number,
   viewScope: LogsViewScope
 ): LogsViewAccess {
-  if (viewScope !== 'all' || role < ROLE.ADMIN) return 'self'
+  if (viewScope === 'self' || role < ROLE.ADMIN) return 'self'
   return role === ROLE.SUPER_ADMIN ? 'root' : 'admin'
 }
 
@@ -115,6 +115,7 @@ export function useLogsViewScope() {
     setViewScope,
     isAdminView,
     isRootView,
+    excludeSelf: isAdminView && viewScope === 'exclude_self',
     viewAccess,
   }
 }

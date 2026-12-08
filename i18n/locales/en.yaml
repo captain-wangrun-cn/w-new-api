@@ -36,6 +36,8 @@ relay.group_saturated: "The current group is at capacity. Please try again later
 relay.group_upstream_saturated: "The upstream of the current group is at capacity. Please try again later"
 relay.retry_get_channel_failed: "Failed to get available channel for model {{.Model}} under group {{.Group}} (retry): {{.Error}}"
 relay.retry_no_available_channel: "No available channel for model {{.Model}} under group {{.Group}} (retry)"
+relay.input_context_exceeded: "Input context contains {{.Input}} tokens including cached content, exceeding this channel's limit of {{.Limit}} tokens"
+relay.input_context_unverifiable: "This channel limits input context tokens. Server-held history, saved prompts, external cached content and realtime sessions cannot be counted locally; send the full input context instead"
 relay.access_token_unsupported: "Access tokens are not supported here"
 
 # Emails and the name of the token created at registration

@@ -5,6 +5,8 @@ type UpstreamDTO struct {
 	Name     string `json:"name" binding:"required"`
 	BaseURL  string `json:"base_url" binding:"required"`
 	Endpoint string `json:"endpoint"`
+	// Key 可选，用于需要鉴权的定价接口；渠道上游未提供时回退渠道密钥。
+	Key string `json:"key,omitempty"`
 }
 
 type UpstreamRequest struct {

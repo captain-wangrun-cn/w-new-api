@@ -16,11 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQueryClient } from '@tanstack/react-query'
 import i18next from 'i18next'
 import { useState, useEffect, useCallback } from 'react'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getUserProfile, updateUserProfile, updateUserSettings } from '../api'
 import type {
@@ -34,6 +36,7 @@ import type {
 // ============================================================================
 
 export function useProfile() {
+  const queryClient = useQueryClient()
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const [updating, setUpdating] = useState(false)
@@ -48,6 +51,14 @@ export function useProfile() {
 
       if (response.success && response.data) {
         setProfile(response.data)
+        const auth = useAuthStore.getState().auth
+        if (auth.user?.id === response.data.id) {
+          auth.setUser({
+            ...auth.user,
+            display_name: response.data.display_name,
+            avatar: response.data.avatar,
+          })
+        }
       } else if (!silent) {
         handleServerError(response, i18next.t('Failed to load profile'))
       }
@@ -64,8 +75,11 @@ export function useProfile() {
 
   // Refresh profile silently (without loading state)
   const refreshProfile = useCallback(async () => {
+    void queryClient.invalidateQueries({
+      queryKey: ['dashboard', 'user-leaderboard'],
+    })
     await fetchProfile(true)
-  }, [fetchProfile])
+  }, [fetchProfile, queryClient])
 
   // Update user profile
   const updateProfile = useCallback(

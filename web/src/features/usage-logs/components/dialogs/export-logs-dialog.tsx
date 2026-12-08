@@ -51,9 +51,10 @@ const DEFAULT_MAX_RANGE_DAYS = 365
 export function ExportLogsDialog() {
   const { t } = useTranslation()
   const searchParams = route.useSearch()
-  const { canManageScope, isAdminView } = useLogsViewScope()
+  const { canManageScope, isAdminView, excludeSelf } = useLogsViewScope()
   const { status } = useStatus()
   const [open, setOpen] = useState(false)
+  const [rangeNow, setRangeNow] = useState(() => Date.now())
   const [range, setRange] = useState<{ start?: Date; end?: Date }>({})
   const [exportedCount, setExportedCount] = useState<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -67,7 +68,7 @@ export function ExportLogsDialog() {
   if (startMs !== undefined && endMs !== undefined) {
     if (endMs < startMs) {
       rangeError = t('End time must be after start time')
-    } else if (Math.min(endMs, Date.now()) - startMs > maxDays * DAY_MS) {
+    } else if (Math.min(endMs, rangeNow) - startMs > maxDays * DAY_MS) {
       rangeError = t('The time range cannot exceed {{days}} days', {
         days: maxDays,
       })
@@ -79,6 +80,7 @@ export function ExportLogsDialog() {
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
+      setRangeNow(Date.now())
       const defaults = getDefaultTimeRange()
       setRange({
         start: searchParams.startTime
@@ -108,6 +110,7 @@ export function ExportLogsDialog() {
             pageSize: 1,
             searchParams,
             isAdmin: isAdminView,
+            excludeSelf,
           }),
           p: undefined,
           page_size: undefined,

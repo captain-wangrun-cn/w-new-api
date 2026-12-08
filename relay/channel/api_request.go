@@ -505,7 +505,11 @@ func sendPingData(c *gin.Context, mutex *sync.Mutex) error {
 	// Bound the write so a slow client cannot block this goroutine forever;
 	// doRequest's defer waits for the pinger to exit before returning.
 	helper.ExtendWriteDeadline(c)
-	err := helper.PingData(c)
+	// Respect the SSE output gate: a ping would make the response unsafely
+	// retryable and writes partial output before a pre-output stream failure.
+	err := helper.GateFrom(c).Pass(func() error {
+		return helper.PingData(c)
+	})
 	if err != nil {
 		logger.LogError(c, common2.LogText("SSE ping error: %s", err.Error()))
 		return err
@@ -536,6 +540,19 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	// transparent stream retries.
 	relayClient := *client
 	relayClient.CheckRedirect = keepUpstreamRedirectResponse
+	var ttfbStop func()
+	if timeout := info.ChannelSetting.RequestTimeoutSeconds; timeout > 0 {
+		// Time-to-first-byte watchdog: fires once if headers do not arrive in
+		// time (cancelling the request so it can be retried). Disarming must
+		// only stop the timer, NOT cancel the context — a cancelled context
+		// also aborts reading the response body mid-stream.
+		ttfbCtx, ttfbCancel := context.WithCancel(c.Request.Context())
+		timer := time.AfterFunc(time.Duration(timeout)*time.Second, ttfbCancel)
+		ttfbStop = func() {
+			timer.Stop()
+		}
+		*req = *req.Clone(ttfbCtx)
+	}
 	if common2.DebugEnabled && req != nil && req.URL != nil {
 		policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)
 		logger.LogDebug(c, "http transport select: host=%s protocol=%s shards=%d policy=%s",
@@ -573,6 +590,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")
+	}
+	if ttfbStop != nil {
+		ttfbStop()
 	}
 	if common2.DebugEnabled {
 		policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)

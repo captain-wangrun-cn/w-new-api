@@ -84,6 +84,8 @@ export interface ChannelSettings {
   task_extend_plugin_keys?: string[]
   force_format?: boolean
   thinking_to_content?: boolean
+  casa_gemini_fix?: boolean
+  sanitize_tool_schema?: boolean
   proxy?: string
   pass_through_body_enabled?: boolean
   responses_websocket_enabled?: boolean
@@ -92,6 +94,10 @@ export interface ChannelSettings {
   http_protocol?: 'auto' | 'http1' | string
   http2_connection_shards?: number
   tls_insecure_skip_verify?: boolean
+  retryable_error_keywords?: string
+  retryable_error_max_retries?: number
+  request_timeout_seconds?: number
+  max_input_tokens?: number
 }
 
 export interface ChannelOtherSettings {

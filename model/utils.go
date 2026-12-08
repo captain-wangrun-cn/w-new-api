@@ -40,6 +40,16 @@ func InitBatchUpdater() {
 	})
 }
 
+func getPendingBatchUsedQuota(userId int) int64 {
+	if !common.BatchUpdateEnabled || userId <= 0 {
+		return 0
+	}
+	batchUpdateLocks[BatchUpdateTypeUsedQuota].Lock()
+	delta := batchUpdateStores[BatchUpdateTypeUsedQuota][userId]
+	batchUpdateLocks[BatchUpdateTypeUsedQuota].Unlock()
+	return int64(delta)
+}
+
 func addNewRecord(type_ int, id int, value int) {
 	batchUpdateLocks[type_].Lock()
 	defer batchUpdateLocks[type_].Unlock()

@@ -27,6 +27,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.POST("/setup", anonymousRequestBodyLimit, controller.PostSetup)
 		apiRouter.GET("/status", controller.GetStatus)
 		apiRouter.GET("/uptime/status", controller.GetUptimeKumaStatus)
+		apiRouter.GET("/upstream/quota", middleware.DisableCache(), middleware.UserAuth(), controller.GetUpstreamQuota)
 		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)
 		apiRouter.GET("/status/test", middleware.AdminAuth(), controller.TestStatus)
 		apiRouter.GET("/notice", controller.GetNotice)
@@ -43,8 +44,8 @@ func SetApiRouter(router *gin.Engine) {
 			perfMetricsRoute.GET("", controller.GetPerfMetrics)
 		}
 		apiRouter.GET("/rankings", middleware.HeaderNavModuleAuth("rankings"), controller.GetRankings)
-		apiRouter.GET("/verification", middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendEmailVerification)
-		apiRouter.GET("/reset_password", middleware.CriticalRateLimit(), middleware.TurnstileCheck(), controller.SendPasswordResetEmail)
+		apiRouter.GET("/verification", middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), middleware.AliyunCaptchaCheck(), controller.SendEmailVerification)
+		apiRouter.GET("/reset_password", middleware.CriticalRateLimit(), middleware.TurnstileCheck(), middleware.AliyunCaptchaCheck(), controller.SendPasswordResetEmail)
 		apiRouter.POST("/user/reset", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.ResetPassword)
 		// OAuth routes - specific routes must come before :provider wildcard
 		apiRouter.POST("/oauth/state", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), anonymousRequestBodyLimit, controller.GenerateOAuthCode)
@@ -76,9 +77,9 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			userRoute.POST("/auth/refresh", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RefreshAuth)
 			userRoute.POST("/auth/logout", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.AuthLogout)
-			userRoute.POST("/register", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), controller.Register)
+			userRoute.POST("/register", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), middleware.AliyunCaptchaCheck(), controller.Register)
 			userRoute.GET("/login/encryption-key", middleware.DisableCache(), controller.GetPasswordEncryptionKey)
-			userRoute.POST("/login", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), controller.Login)
+			userRoute.POST("/login", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), middleware.AliyunCaptchaCheck(), controller.Login)
 			userRoute.POST("/login/2fa", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.Verify2FALogin)
 			userRoute.POST("/login/verify", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.VerifyLogin)
 			userRoute.POST("/login/passkey/begin", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.LoginPasskeyBegin)
@@ -143,7 +144,17 @@ func SetApiRouter(router *gin.Engine) {
 
 				// Check-in routes
 				selfRoute.GET("/checkin", controller.GetCheckinStatus)
-				selfRoute.POST("/checkin", middleware.TurnstileCheck(), controller.DoCheckin)
+				selfRoute.POST("/checkin", middleware.TurnstileCheck(), middleware.AliyunCaptchaCheck(), controller.DoCheckin)
+
+				selfRoute.GET("/lotteries", controller.GetLotteries)
+				selfRoute.POST("/lotteries/:id/draw", middleware.UserCriticalRateLimit("lottery"), controller.DrawLottery)
+
+				selfRoute.GET("/red-packets", controller.GetRedPackets)
+				selfRoute.PUT("/red-packets/subscription", controller.UpdateRedPacketSubscription)
+				selfRoute.GET("/red-packets/:code", controller.GetRedPacketDetail)
+				selfRoute.POST("/red-packets", middleware.UserCriticalRateLimit("red-packet"), controller.CreateRedPacket)
+				selfRoute.POST("/red-packets/:code/claim", middleware.UserCriticalRateLimit("red-packet-claim"), controller.ClaimRedPacket)
+				selfRoute.POST("/red-packets/:code/cancel", middleware.UserCriticalRateLimit("red-packet"), controller.CancelRedPacket)
 
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
@@ -230,6 +241,7 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.POST("/waffo-pancake/save", controller.SaveWaffoPancake)
 			optionRoute.POST("/waffo-pancake/subscription-product", controller.CreateWaffoPancakeSubscriptionProduct)
 			optionRoute.GET("/waffo-pancake/subscription-product-options", controller.ListWaffoPancakeSubscriptionProductOptions)
+			optionRoute.POST("/red_packet/test_webhook", middleware.CriticalRateLimit(), controller.TestRedPacketWebhook)
 		}
 
 		// Custom OAuth provider management (root only)
@@ -306,6 +318,39 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		redemptionRoute := apiRouter.Group("/redemption")
+		lotteryRoute := apiRouter.Group("/lottery", middleware.DisableCache(), middleware.AdminAuth())
+		{
+			lotteryRoute.GET("", controller.GetAdminLotteries)
+			lotteryRoute.POST("", middleware.CriticalRateLimit(), controller.CreateLottery)
+			lotteryRoute.PATCH("/:id", middleware.CriticalRateLimit(), controller.SetLotteryEnabled)
+			lotteryRoute.GET("/:id/draws", controller.GetLotteryDraws)
+			lotteryRoute.PUT("/:id/user-rules", middleware.CriticalRateLimit(), controller.SetLotteryUserRules)
+		}
+		redPacketAdminRoute := apiRouter.Group("/red-packet", middleware.DisableCache(), middleware.AdminAuth())
+		{
+			redPacketAdminRoute.GET("", controller.AdminListRedPackets)
+			redPacketAdminRoute.POST("/:id/cancel", middleware.CriticalRateLimit(), controller.AdminCancelRedPacket)
+			redPacketAdminRoute.DELETE("/:id", middleware.CriticalRateLimit(), controller.AdminDeleteRedPacket)
+		}
+		// 资金管理：站长私人资金台账，仅 root 可见
+		fundRoute := apiRouter.Group("/fund", middleware.DisableCache(), middleware.RootAuth())
+		{
+			fundRoute.GET("/summary", controller.GetFundSummary)
+			fundRoute.GET("/profit", controller.GetFundProfit)
+			fundRoute.GET("/config", controller.GetFundConfig)
+			fundRoute.PUT("/config", middleware.CriticalRateLimit(), controller.UpdateFundConfig)
+			fundRoute.GET("/entries", controller.GetFundEntries)
+			fundRoute.POST("/entries", middleware.CriticalRateLimit(), controller.CreateFundEntry)
+			fundRoute.PATCH("/entries/:id", middleware.CriticalRateLimit(), controller.UpdateFundEntry)
+			fundRoute.DELETE("/entries/:id", middleware.CriticalRateLimit(), controller.DeleteFundEntry)
+			fundRoute.GET("/model-costs", controller.GetFundModelCosts)
+			fundRoute.POST("/model-costs/batch-delete", middleware.CriticalRateLimit(), controller.DeleteFundModelCosts)
+			fundRoute.POST("/model-costs/derive-upstream", middleware.CriticalRateLimit(), controller.DeriveFundModelCosts)
+			fundRoute.POST("/model-costs/preview-upstream", middleware.CriticalRateLimit(), controller.PreviewFundModelCosts)
+			fundRoute.POST("/model-costs", middleware.CriticalRateLimit(), controller.CreateFundModelCost)
+			fundRoute.PUT("/model-costs/:id", middleware.CriticalRateLimit(), controller.UpdateFundModelCost)
+			fundRoute.DELETE("/model-costs/:id", middleware.CriticalRateLimit(), controller.DeleteFundModelCost)
+		}
 		redemptionRoute.Use(middleware.AdminAuth())
 		{
 			redemptionRoute.GET("/", controller.GetAllRedemptions)
@@ -350,6 +395,7 @@ func SetApiRouter(router *gin.Engine) {
 		dataRoute := apiRouter.Group("/data")
 		dataRoute.GET("/", middleware.AdminAuth(), controller.GetAllQuotaDates)
 		dataRoute.GET("/users", middleware.AdminAuth(), controller.GetQuotaDatesByUser)
+		dataRoute.GET("/leaderboard", middleware.UserAuth(), controller.GetUserLeaderboard)
 		dataRoute.GET("/self", middleware.UserAuth(), controller.GetUserQuotaDates)
 		dataRoute.GET("/flow", middleware.AdminAuth(), controller.GetAllFlowQuotaDates)
 		dataRoute.GET("/flow/self", middleware.UserAuth(), controller.GetUserFlowQuotaDates)

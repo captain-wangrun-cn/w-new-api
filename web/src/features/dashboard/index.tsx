@@ -139,6 +139,12 @@ function LogStatCardsFallback() {
   )
 }
 
+const LazyUserLeaderboard = lazy(() =>
+  import('./components/users/user-leaderboard').then((m) => ({
+    default: m.UserLeaderboard,
+  }))
+)
+
 function ModelChartsFallback() {
   return (
     <div className='overflow-hidden rounded-lg border'>
@@ -185,6 +191,9 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
   },
   flow: {
     titleKey: 'Flow',
+  },
+  leaderboard: {
+    titleKey: 'Leaderboard',
   },
   users: {
     titleKey: 'User Analytics',
@@ -398,6 +407,13 @@ export function Dashboard() {
                   filters={userChartsFilters}
                   onFiltersChange={setUserChartsFilters}
                 />
+              </Suspense>
+            </FadeIn>
+          )}
+          {activeSection === 'leaderboard' && (
+            <FadeIn>
+              <Suspense fallback={<ModelChartsFallback />}>
+                <LazyUserLeaderboard />
               </Suspense>
             </FadeIn>
           )}

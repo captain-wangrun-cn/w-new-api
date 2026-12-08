@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -228,6 +229,83 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 			assert.Equal(t, tc.want, decision)
 			assert.Equal(t, tc.want.Action == "retry", ShouldRetryRelayError(c, tc.err, tc.retries))
 		})
+	}
+}
+
+func TestChannelKeywordRetryLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		settings   kitdto.ChannelSettings
+		status     int
+		message    string
+		global     int
+		retryIndex int
+		skip       bool
+		cancelled  bool
+		written    bool
+		wantLimit  int
+		wantAction string
+	}{
+		{name: "keyword exceeds global", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 3}, status: 422, message: "token RATE LIMIT", global: 1, retryIndex: 1, wantLimit: 3, wantAction: "retry"},
+		{name: "keyword retries when global is zero", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 3}, status: 422, message: "rate limit", global: 0, wantLimit: 3, wantAction: "retry"},
+		{name: "keyword budget exhausted", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 3}, status: 422, message: "rate limit", global: 1, retryIndex: 3, wantLimit: 3, wantAction: "stop"},
+		{name: "zero inherits global", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit"}, status: 422, message: "rate limit", global: 1, retryIndex: 1, wantLimit: 1, wantAction: "stop"},
+		{name: "positive keyword limit overrides global", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 1}, status: 422, message: "rate limit", global: 3, retryIndex: 1, wantLimit: 1, wantAction: "stop"},
+		{name: "nonmatching error uses global", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 3}, status: 500, message: "unavailable", global: 1, retryIndex: 1, wantLimit: 1, wantAction: "stop"},
+		{name: "native 429 keyword matches", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 3}, status: 429, message: "rate limit", global: 1, retryIndex: 1, wantLimit: 3, wantAction: "retry"},
+		{name: "skip retry cannot be overridden", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 3}, status: 422, message: "rate limit", global: 1, skip: true, wantLimit: 1, wantAction: "stop"},
+		{name: "client cancellation stops retry", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 3}, status: 422, message: "rate limit", global: 1, cancelled: true, wantLimit: 1, wantAction: "stop"},
+		{name: "written response stops retry", settings: kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 3}, status: 422, message: "rate limit", global: 1, written: true, wantLimit: 1, wantAction: "stop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			if tc.cancelled {
+				ctx, cancel := context.WithCancel(c.Request.Context())
+				cancel()
+				c.Request = c.Request.WithContext(ctx)
+			}
+			if tc.written {
+				c.Writer.WriteHeaderNow()
+			}
+			common.SetContextKey(c, constant.ContextKeyChannelSetting, tc.settings)
+			common.SetContextKey(c, constant.ContextKeyChannelRetryableKeywords, tc.settings.RetryableErrorKeywords)
+			err := types.NewOpenAIError(errors.New(tc.message), types.ErrorCodeBadResponseStatusCode, tc.status)
+			if tc.skip {
+				types.ErrOptionWithSkipRetry()(err)
+			}
+			err = RewriteRetryableErrorByChannel(c, err)
+			limit := RelayRetryLimit(c, tc.global)
+			assert.Equal(t, tc.wantLimit, limit)
+			assert.Equal(t, tc.wantAction, DecideRelayRetry(c, err, limit-tc.retryIndex).Action)
+		})
+	}
+}
+
+func TestChannelKeywordRetryDoesNotLeakToNextChannel(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	settings := kitdto.ChannelSettings{RetryableErrorKeywords: "rate limit", RetryableErrorMaxRetries: 5}
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, settings)
+	common.SetContextKey(c, constant.ContextKeyChannelRetryableKeywords, settings.RetryableErrorKeywords)
+	err := RewriteRetryableErrorByChannel(c, types.NewOpenAIError(errors.New("rate limit"), types.ErrorCodeBadResponseStatusCode, 422))
+	require.Equal(t, 429, err.StatusCode)
+	require.Equal(t, 5, RelayRetryLimit(c, 1))
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, kitdto.ChannelSettings{RetryableErrorMaxRetries: 9})
+	common.SetContextKey(c, constant.ContextKeyChannelRetryableKeywords, "")
+	err = RewriteRetryableErrorByChannel(c, types.NewOpenAIError(errors.New("upstream overloaded"), types.ErrorCodeBadResponseStatusCode, 429))
+	assert.False(t, WasErrorRewrittenByChannelKeywords(c))
+	assert.Equal(t, 1, RelayRetryLimit(c, 1))
+	assert.Equal(t, "stop", DecideRelayRetry(c, err, 0).Action)
+}
+
+func TestChannelKeywordRetryLimitValidation(t *testing.T) {
+	for _, tc := range []struct {
+		limit int
+		valid bool
+	}{{-1, false}, {0, true}, {100, true}, {101, false}} {
+		settings := kitdto.ChannelSettings{RetryableErrorMaxRetries: tc.limit}
+		assert.Equal(t, tc.valid, settings.ValidateHTTPTransport() == nil)
 	}
 }
 

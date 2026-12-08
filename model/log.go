@@ -472,6 +472,7 @@ type LogFilter struct {
 	EndTimestamp      int64
 	ModelName         string
 	Username          string
+	ExcludeUserId     int
 	TokenName         string
 	Channel           int
 	Group             string
@@ -489,6 +490,9 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", f.Username); err != nil {
 		return nil, err
+	}
+	if f.ExcludeUserId != 0 {
+		tx = tx.Where("logs.user_id <> ?", f.ExcludeUserId)
 	}
 	if f.TokenName != "" {
 		tx = tx.Where("logs.token_name = ?", f.TokenName)
@@ -677,11 +681,15 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, excludeUserId ...int) (stat Stat, err error) {
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
+	if len(excludeUserId) > 0 && excludeUserId[0] != 0 {
+		tx = tx.Where("user_id <> ?", excludeUserId[0])
+		rpmTpmQuery = rpmTpmQuery.Where("user_id <> ?", excludeUserId[0])
+	}
 
 	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
 		return stat, err

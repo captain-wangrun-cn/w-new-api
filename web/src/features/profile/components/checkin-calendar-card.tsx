@@ -25,12 +25,12 @@ import {
   ChevronUp,
   Sparkles,
 } from 'lucide-react'
-import { useEffect, useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Captcha } from '@/components/captcha'
 import { Dialog } from '@/components/dialog'
-import { Turnstile } from '@/components/turnstile'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
@@ -41,6 +41,11 @@ import {
   TooltipTrigger,
   TooltipProvider,
 } from '@/components/ui/tooltip'
+import {
+  isCaptchaError,
+  type CaptchaCredential,
+  type CaptchaWidgetConfig,
+} from '@/lib/captcha'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -52,14 +57,13 @@ import type { CheckinRecord } from '../types'
 
 interface CheckinCalendarCardProps {
   checkinEnabled: boolean
-  turnstileEnabled: boolean
-  turnstileSiteKey: string
+  /** The captcha the site requires, as returned by getCaptchaConfig; null when it requires none. */
+  captchaConfig: CaptchaWidgetConfig | null
 }
 
 export function CheckinCalendarCard({
   checkinEnabled,
-  turnstileEnabled,
-  turnstileSiteKey,
+  captchaConfig,
 }: CheckinCalendarCardProps) {
   const { t } = useTranslation()
   const [currentMonth, setCurrentMonth] = useState(() => {
@@ -67,10 +71,14 @@ export function CheckinCalendarCard({
     return new Date(now.getFullYear(), now.getMonth(), 1)
   })
   const [checkinLoading, setCheckinLoading] = useState(false)
-  const [turnstileModalVisible, setTurnstileModalVisible] = useState(false)
-  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
-  const [initialLoaded, setInitialLoaded] = useState(false)
-  const [collapsed, setCollapsed] = useState<boolean>(false)
+  const [captchaModalVisible, setCaptchaModalVisible] = useState(false)
+  const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0)
+  // The first loaded status decides whether the card starts collapsed; after
+  // that only the user changes it.
+  const [collapse, setCollapse] = useState({
+    value: false,
+    initialized: false,
+  })
 
   const currentMonthStr = useMemo(() => {
     const y = currentMonth.getFullYear()
@@ -115,53 +123,48 @@ export function CheckinCalendarCard({
     )
   }, [checkinData?.stats?.records])
 
-  const todayString = useMemo(() => {
+  // Like the month, the day stays the one the card was opened on.
+  const [todayString] = useState(() => {
     const d = new Date()
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  }, [])
+  })
 
   const checkedToday = checkinData?.stats?.checked_in_today === true
   const todayAward = checkinRecordsMap[todayString]
 
-  useEffect(() => {
-    if (initialLoaded) return
-    if (isLoading) return
-    if (!checkinData) return
-    setCollapsed(checkedToday)
-    setInitialLoaded(true)
-  }, [checkinData, checkedToday, initialLoaded, isLoading])
+  if (!collapse.initialized && checkinData && !isLoading) {
+    setCollapse({ value: checkedToday, initialized: true })
+  }
+  const collapsed = collapse.value
 
-  const shouldTriggerTurnstile = useCallback(
-    (message?: string) => {
-      if (!turnstileEnabled) return false
-      if (typeof message !== 'string') return true
-      return message.includes('Turnstile')
+  const shouldTriggerCaptcha = useCallback(
+    (response?: { message?: unknown }) => {
+      if (!captchaConfig) return false
+      // A failure without a message gives no other reason to show.
+      if (typeof response?.message !== 'string') return true
+      return isCaptchaError(response)
     },
-    [turnstileEnabled]
+    [captchaConfig]
   )
 
   const doCheckin = useCallback(
-    async (token?: string) => {
+    async (credential?: CaptchaCredential) => {
       setCheckinLoading(true)
       try {
-        const res = await performCheckin(token)
+        const res = await performCheckin(credential)
         if (res.success && res.data) {
           toast.success(
             `${t('Check-in successful! Received')} ${formatQuotaWithCurrency(res.data.quota_awarded)}`
           )
           refetch()
-          setTurnstileModalVisible(false)
+          setCaptchaModalVisible(false)
         } else {
-          if (!token && shouldTriggerTurnstile(res.message)) {
-            if (!turnstileSiteKey) {
-              toast.error(t('Turnstile is enabled but site key is empty.'))
-              return
-            }
-            setTurnstileModalVisible(true)
+          if (!credential && shouldTriggerCaptcha(res)) {
+            setCaptchaModalVisible(true)
             return
           }
-          if (token && shouldTriggerTurnstile(res.message)) {
-            setTurnstileWidgetKey((v) => v + 1)
+          if (credential && shouldTriggerCaptcha(res)) {
+            setCaptchaWidgetKey((v) => v + 1)
           }
           handleServerError(res, t('Check-in failed'))
         }
@@ -171,7 +174,7 @@ export function CheckinCalendarCard({
         setCheckinLoading(false)
       }
     },
-    [refetch, shouldTriggerTurnstile, t, turnstileSiteKey]
+    [refetch, shouldTriggerCaptcha, t]
   )
 
   const handlePrevMonth = () => {
@@ -253,35 +256,42 @@ export function CheckinCalendarCard({
 
   return (
     <TooltipProvider delay={100}>
-      <Dialog
-        open={turnstileModalVisible}
-        onOpenChange={(open) => {
-          setTurnstileModalVisible(open)
-          if (!open) {
-            setTurnstileWidgetKey((v) => v + 1)
-          }
-        }}
-        title={t('Security Check')}
-        contentClassName='sm:max-w-md'
-        contentHeight='auto'
-        bodyClassName='space-y-4'
-      >
-        <div className='text-muted-foreground text-sm'>
-          {t('Please complete the security check to continue.')}
-        </div>
-        <div className='flex justify-center py-4'>
-          <Turnstile
-            key={turnstileWidgetKey}
-            siteKey={turnstileSiteKey}
-            onVerify={(token) => {
-              doCheckin(token)
-            }}
-            onExpire={() => {
-              setTurnstileWidgetKey((v) => v + 1)
-            }}
-          />
-        </div>
-      </Dialog>
+      {captchaConfig && (
+        <Dialog
+          open={captchaModalVisible}
+          onOpenChange={(open) => {
+            setCaptchaModalVisible(open)
+            if (!open) {
+              setCaptchaWidgetKey((v) => v + 1)
+            }
+          }}
+          title={t('Security Check')}
+          contentClassName='sm:max-w-md'
+          contentHeight='auto'
+          bodyClassName='space-y-4'
+        >
+          <div className='text-muted-foreground text-sm'>
+            {t('Please complete the security check to continue.')}
+          </div>
+          <div className='flex justify-center py-4'>
+            <Captcha
+              key={captchaWidgetKey}
+              config={captchaConfig}
+              className={
+                captchaConfig.provider === 'aliyun'
+                  ? 'w-full max-w-sm'
+                  : undefined
+              }
+              onVerify={(token) => {
+                doCheckin({ provider: captchaConfig.provider, token })
+              }}
+              onExpire={() => {
+                setCaptchaWidgetKey((v) => v + 1)
+              }}
+            />
+          </div>
+        </Dialog>
+      )}
 
       <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
         {/* Header */}
@@ -290,7 +300,12 @@ export function CheckinCalendarCard({
             <button
               type='button'
               className='flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left whitespace-normal outline-none'
-              onClick={() => setCollapsed((v) => !v)}
+              onClick={() =>
+                setCollapse((current) => ({
+                  ...current,
+                  value: !current.value,
+                }))
+              }
             >
               <IconBadge tone='neutral' size='lg' className='sm:size-11'>
                 <CalendarDays

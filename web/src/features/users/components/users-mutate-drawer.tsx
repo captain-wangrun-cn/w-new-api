@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -111,6 +111,7 @@ export function UsersMutateDrawer({
   currentRow,
 }: UsersMutateDrawerProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const isUpdate = !!currentRow
   const { triggerRefresh, requestVerification } = useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
@@ -243,8 +244,19 @@ export function UsersMutateDrawer({
             ? t(SUCCESS_MESSAGES.USER_UPDATED)
             : t(SUCCESS_MESSAGES.USER_CREATED)
         )
+        const auth = useAuthStore.getState().auth
+        if (isUpdate && auth.user?.id === currentRow?.id) {
+          auth.setUser({
+            ...auth.user,
+            username: payload.username,
+            display_name: payload.display_name,
+          })
+        }
         onOpenChange(false)
         triggerRefresh()
+        void queryClient.invalidateQueries({
+          queryKey: ['dashboard', 'user-leaderboard'],
+        })
       } else {
         handleServerError(result, t(ERROR_MESSAGES.CREATE_FAILED))
       }

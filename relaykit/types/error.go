@@ -38,6 +38,7 @@ const (
 type ErrorCode string
 
 const (
+	ErrorCodeContextLengthExceeded  ErrorCode = "context_length_exceeded"
 	ErrorCodeInvalidRequest         ErrorCode = "invalid_request"
 	ErrorCodeSensitiveWordsDetected ErrorCode = "sensitive_words_detected"
 	ErrorCodeViolationFeeGrokCSAM   ErrorCode = "violation_fee.grok.csam"

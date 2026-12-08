@@ -47,7 +47,9 @@ func InitOptionMap() {
 	common.OptionMap["TelegramOAuthEnabled"] = strconv.FormatBool(common.TelegramOAuthEnabled)
 	common.OptionMap["WeChatAuthEnabled"] = strconv.FormatBool(common.WeChatAuthEnabled)
 	common.OptionMap["TurnstileCheckEnabled"] = strconv.FormatBool(common.TurnstileCheckEnabled)
+	common.OptionMap["AliyunCaptchaCheckEnabled"] = strconv.FormatBool(common.AliyunCaptchaCheckEnabled)
 	common.OptionMap["RegisterEnabled"] = strconv.FormatBool(common.RegisterEnabled)
+	common.OptionMap["RegisterAffCodeRequired"] = strconv.FormatBool(common.RegisterAffCodeRequired)
 	common.OptionMap["AutomaticDisableChannelEnabled"] = strconv.FormatBool(common.AutomaticDisableChannelEnabled)
 	common.OptionMap["AutomaticEnableChannelEnabled"] = strconv.FormatBool(common.AutomaticEnableChannelEnabled)
 	common.OptionMap["LogConsumeEnabled"] = strconv.FormatBool(common.LogConsumeEnabled)
@@ -91,6 +93,12 @@ func InitOptionMap() {
 	common.OptionMap["EpayKey"] = ""
 	common.OptionMap["Price"] = strconv.FormatFloat(operation_setting.Price, 'f', -1, 64)
 	common.OptionMap["USDExchangeRate"] = strconv.FormatFloat(operation_setting.USDExchangeRate, 'f', -1, 64)
+	common.OptionMap["FundCostMode"] = operation_setting.FundCostMode
+	common.OptionMap["FundCostUnitPrice"] = strconv.FormatFloat(operation_setting.FundCostUnitPrice, 'f', -1, 64)
+	common.OptionMap["FundCostRatio"] = strconv.FormatFloat(operation_setting.FundCostRatio, 'f', -1, 64)
+	common.OptionMap["FundUpstreamCustom"] = operation_setting.FundUpstreamCustom
+	common.OptionMap["FundCostSync"] = operation_setting.FundCostSync
+	common.OptionMap["FundUpstreamConversions"] = operation_setting.FundUpstreamConversions
 	common.OptionMap["MinTopUp"] = strconv.Itoa(operation_setting.MinTopUp)
 	common.OptionMap["StripeMinTopUp"] = strconv.Itoa(setting.StripeMinTopUp)
 	common.OptionMap["StripeApiSecret"] = setting.StripeApiSecret
@@ -140,9 +148,15 @@ func InitOptionMap() {
 	common.OptionMap["WeChatAccountQRCodeImageURL"] = ""
 	common.OptionMap["TurnstileSiteKey"] = ""
 	common.OptionMap["TurnstileSecretKey"] = ""
+	common.OptionMap["AliyunCaptchaRegion"] = common.AliyunCaptchaRegion
+	common.OptionMap["AliyunCaptchaPrefix"] = ""
+	common.OptionMap["AliyunCaptchaSceneId"] = ""
+	common.OptionMap["AliyunCaptchaAccessKeyId"] = ""
+	common.OptionMap["AliyunCaptchaAccessKeySecret"] = ""
 	common.OptionMap["QuotaForNewUser"] = strconv.Itoa(common.QuotaForNewUser)
 	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
 	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)
+	common.OptionMap["InviterRechargeRewardPercent"] = strconv.FormatFloat(common.InviterRechargeRewardPercent, 'f', -1, 64)
 	common.OptionMap["QuotaRemindEnabled"] = strconv.FormatBool(common.QuotaRemindEnabled)
 	common.OptionMap["QuotaRemindThreshold"] = strconv.Itoa(common.QuotaRemindThreshold)
 	common.OptionMap["PreConsumedQuota"] = strconv.Itoa(common.PreConsumedQuota)
@@ -246,6 +260,12 @@ func validateOptionValue(key string, value string) error {
 	}
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
+	}
+	if key == "FundCostMode" || key == "FundCostUnitPrice" || key == "FundCostRatio" || key == "FundUpstreamCustom" || key == "FundUpstreamConversions" || key == "FundCostSync" || key == "FundChannelCredentials" || key == "FundUpstreamModelMappings" {
+		return operation_setting.ValidateFundCostOption(key, value)
+	}
+	if strings.HasPrefix(key, "red_packet_setting.") {
+		return operation_setting.ValidateRedPacketOption(key, value)
 	}
 	return nil
 }
@@ -376,7 +396,7 @@ func updateOptionMap(key string, value string) (err error) {
 			common.ImageDownloadPermission = intValue
 		}
 	}
-	if strings.HasSuffix(key, "Enabled") || key == "DefaultCollapseSidebar" || key == "DefaultUseAutoGroup" || key == "SMTPForceAuthLogin" || key == "SMTPInsecureSkipVerify" {
+	if strings.HasSuffix(key, "Enabled") || key == "RegisterAffCodeRequired" || key == "DefaultCollapseSidebar" || key == "DefaultUseAutoGroup" || key == "SMTPForceAuthLogin" || key == "SMTPInsecureSkipVerify" {
 		boolValue := value == "true"
 		switch key {
 		case "PasswordRegisterEnabled":
@@ -395,8 +415,12 @@ func updateOptionMap(key string, value string) (err error) {
 			common.TelegramOAuthEnabled = boolValue
 		case "TurnstileCheckEnabled":
 			common.TurnstileCheckEnabled = boolValue
+		case "AliyunCaptchaCheckEnabled":
+			common.AliyunCaptchaCheckEnabled = boolValue
 		case "RegisterEnabled":
 			common.RegisterEnabled = boolValue
+		case "RegisterAffCodeRequired":
+			common.RegisterAffCodeRequired = boolValue
 		case "EmailDomainRestrictionEnabled":
 			common.EmailDomainRestrictionEnabled = boolValue
 		case "EmailAliasRestrictionEnabled":
@@ -513,6 +537,22 @@ func updateOptionMap(key string, value string) (err error) {
 		operation_setting.Price, _ = strconv.ParseFloat(value, 64)
 	case "USDExchangeRate":
 		operation_setting.USDExchangeRate, _ = strconv.ParseFloat(value, 64)
+	case "FundCostMode":
+		operation_setting.FundCostMode = value
+	case "FundCostUnitPrice":
+		operation_setting.FundCostUnitPrice, _ = strconv.ParseFloat(value, 64)
+	case "FundCostRatio":
+		operation_setting.FundCostRatio, _ = strconv.ParseFloat(value, 64)
+	case "FundCostSync":
+		operation_setting.FundCostSync = value
+	case "FundUpstreamConversions":
+		operation_setting.FundUpstreamConversions = value
+	case "FundUpstreamCustom":
+		operation_setting.FundUpstreamCustom = value
+	case "FundChannelCredentials":
+		operation_setting.FundChannelCredentials = value
+	case "FundUpstreamModelMappings":
+		operation_setting.FundUpstreamModelMappings = value
 	case "MinTopUp":
 		operation_setting.MinTopUp, _ = strconv.Atoi(value)
 	case "StripeApiSecret":
@@ -611,12 +651,24 @@ func updateOptionMap(key string, value string) (err error) {
 		common.TurnstileSiteKey = value
 	case "TurnstileSecretKey":
 		common.TurnstileSecretKey = value
+	case "AliyunCaptchaRegion":
+		common.AliyunCaptchaRegion = value
+	case "AliyunCaptchaPrefix":
+		common.AliyunCaptchaPrefix = value
+	case "AliyunCaptchaSceneId":
+		common.AliyunCaptchaSceneId = value
+	case "AliyunCaptchaAccessKeyId":
+		common.AliyunCaptchaAccessKeyId = value
+	case "AliyunCaptchaAccessKeySecret":
+		common.AliyunCaptchaAccessKeySecret = value
 	case "QuotaForNewUser":
 		common.QuotaForNewUser, _ = strconv.Atoi(value)
 	case "QuotaForInviter":
 		common.QuotaForInviter, _ = strconv.Atoi(value)
 	case "QuotaForInvitee":
 		common.QuotaForInvitee, _ = strconv.Atoi(value)
+	case "InviterRechargeRewardPercent":
+		common.InviterRechargeRewardPercent, _ = strconv.ParseFloat(value, 64)
 	case "QuotaRemindThreshold":
 		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
 	case "PreConsumedQuota":

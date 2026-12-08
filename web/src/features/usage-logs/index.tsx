@@ -110,7 +110,7 @@ function UsageLogsContent() {
 
   const handleViewScopeChange = useCallback(
     (scope: string) => {
-      if (scope === 'all' || scope === 'self') {
+      if (scope === 'all' || scope === 'self' || scope === 'exclude_self') {
         setViewScope(scope as LogsViewScope)
       }
     },
@@ -134,6 +134,9 @@ function UsageLogsContent() {
               <TabsList>
                 <TabsTrigger value='all'>{t('All')}</TabsTrigger>
                 <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
+                <TabsTrigger value='exclude_self'>
+                  {t('Exclude Mine')}
+                </TabsTrigger>
               </TabsList>
             </Tabs>
           )}

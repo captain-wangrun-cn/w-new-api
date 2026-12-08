@@ -100,6 +100,52 @@ const model: PricingModel = {
 }
 const clients: QueryClient[] = []
 
+it('shows both original and matched conditional prices in model details', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-09-07T10:00:00Z'))
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  render(
+    <QueryClientProvider client={client}>
+      <ModelDetailsContent
+        model={{
+          ...model,
+          billing_usage_schema: undefined,
+          billing_expr:
+            'tier("base", p * 2 + cr * 0.5 + c * 8) * (hour("UTC") < 12 ? 0.5 : 1)',
+        }}
+        groupRatio={{ default: 1 }}
+        usableGroup={{ default: { desc: '', ratio: 1 } }}
+        endpointMap={{}}
+        autoGroups={[]}
+        priceRate={1}
+        usdExchangeRate={1}
+        tokenUnit='M'
+      />
+    </QueryClientProvider>
+  )
+  const baseSection = screen
+    .getByRole('heading', { name: 'Base Price' })
+    .closest('section')
+  if (!baseSection) throw new Error('Base price section is missing')
+  expect(
+    within(baseSection).getByText('Price after conditional multipliers')
+  ).toBeVisible()
+  expect(within(baseSection).getByText('$1')).toBeVisible()
+  expect(within(baseSection).getByText('$4')).toBeVisible()
+  expect(within(baseSection).getByText('$0.25')).toBeVisible()
+  expect(
+    within(baseSection).getAllByText(/Price before conditional multipliers/)
+  ).toHaveLength(3)
+  expect(baseSection).toHaveTextContent('$2')
+  expect(baseSection).toHaveTextContent('$8')
+  expect(baseSection).toHaveTextContent('$0.5')
+  vi.useRealTimers()
+})
+
 it('shows nested task conditions and prices in detail and group tables without ambiguous log matches', () => {
   vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
   const client = new QueryClient({
@@ -261,6 +307,7 @@ afterEach(async () => {
   clients.forEach((client) => client.clear())
   clients.length = 0
   vi.restoreAllMocks()
+  vi.useRealTimers()
   await i18next.changeLanguage('en')
 })
 

@@ -42,6 +42,7 @@ func GetStatus(c *gin.Context) {
 
 	cs := console_setting.GetConsoleSetting()
 	passkeySetting := system_setting.PasskeySettingsSnapshot()
+	upstreamQuotaEnabled := service.UpstreamQuotaEnabled()
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
 
@@ -70,6 +71,10 @@ func GetStatus(c *gin.Context) {
 		"server_address":              system_setting.ServerAddress,
 		"turnstile_check":             common.TurnstileCheckEnabled,
 		"turnstile_site_key":          common.TurnstileSiteKey,
+		"aliyun_captcha_check":        common.AliyunCaptchaCheckEnabled,
+		"aliyun_captcha_region":       common.AliyunCaptchaRegion,
+		"aliyun_captcha_prefix":       common.AliyunCaptchaPrefix,
+		"aliyun_captcha_scene_id":     common.AliyunCaptchaSceneId,
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
 		"quota_per_unit":              common.QuotaPerUnit,
 		// 兼容旧前端：保留 display_in_currency，同时提供新的 quota_display_type
@@ -77,6 +82,9 @@ func GetStatus(c *gin.Context) {
 		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
 		"custom_currency_symbol":        operation_setting.GetGeneralSetting().CustomCurrencySymbol,
 		"custom_currency_exchange_rate": operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
+		"pricing_conversion_enabled":    operation_setting.GetGeneralSetting().PricingConversionEnabled,
+		"pricing_currency_symbol":       operation_setting.GetGeneralSetting().PricingCurrencySymbol,
+		"pricing_currency_rate":         operation_setting.GetGeneralSetting().PricingCurrencyRate,
 		"enable_batch_update":           common.BatchUpdateEnabled,
 		"enable_drawing":                common.DrawingEnabled,
 		"enable_task":                   common.TaskEnabled,
@@ -90,6 +98,7 @@ func GetStatus(c *gin.Context) {
 		"register_enabled":              common.RegisterEnabled,
 		"password_login_enabled":        common.PasswordLoginEnabled,
 		"password_register_enabled":     common.PasswordRegisterEnabled,
+		"register_aff_code_required":    common.RegisterAffCodeRequired,
 		"default_use_auto_group":        setting.DefaultUseAutoGroup,
 
 		"password_login_encryption_enabled": common.PasswordLoginEncryptionEnabled,
@@ -99,10 +108,14 @@ func GetStatus(c *gin.Context) {
 		"stripe_unit_price": setting.StripeUnitPrice,
 
 		// 面板启用开关
-		"api_info_enabled":      cs.ApiInfoEnabled,
-		"uptime_kuma_enabled":   cs.UptimeKumaEnabled,
-		"announcements_enabled": cs.AnnouncementsEnabled,
-		"faq_enabled":           cs.FAQEnabled,
+		"api_info_enabled":             cs.ApiInfoEnabled,
+		"uptime_kuma_enabled":          cs.UptimeKumaEnabled,
+		"upstream_quota_enabled":       upstreamQuotaEnabled && cs.UpstreamQuotaEnabled,
+		"upstream_quota_display_names": console_setting.GetUpstreamQuotaDisplayNames(),
+		"announcements_enabled":        cs.AnnouncementsEnabled,
+		"faq_enabled":                  cs.FAQEnabled,
+		"setup_guide_enabled":          cs.SetupGuideEnabled,
+		"performance_health_enabled":   cs.PerformanceHealthEnabled,
 
 		// 模块管理配置
 		"HeaderNavModules":    common.OptionMap["HeaderNavModules"],
@@ -123,6 +136,7 @@ func GetStatus(c *gin.Context) {
 		"user_agreement_enabled":      legalSetting.UserAgreement != "",
 		"privacy_policy_enabled":      legalSetting.PrivacyPolicy != "",
 		"checkin_enabled":             operation_setting.GetCheckinSetting().Enabled,
+		"red_packet_enabled":          operation_setting.GetRedPacketSetting().Enabled,
 		"log_export_enabled":          operation_setting.GetLogSetting().UserExportEnabled,
 		"log_max_range_days":          operation_setting.GetLogSetting().MaxRangeDays,
 		"quota_remind_enabled":        common.QuotaRemindEnabled,

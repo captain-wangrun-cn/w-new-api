@@ -21,6 +21,7 @@ import { parseCurrencyDisplayType } from '@/lib/currency'
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
 import { PricingSection } from '../general/pricing-section'
 import { QuotaSettingsSection } from '../general/quota-settings-section'
+import { RedPacketSettingsSection } from '../general/red-packet-settings-section'
 import { PaymentSettingsSection } from '../integrations/payment-settings-section'
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
@@ -63,6 +64,7 @@ const BILLING_SECTIONS = [
           QuotaForNewUser: settings.QuotaForNewUser,
           QuotaForInviter: settings.QuotaForInviter,
           QuotaForInvitee: settings.QuotaForInvitee,
+          InviterRechargeRewardPercent: settings.InviterRechargeRewardPercent,
           TopUpLink: settings.TopUpLink,
           quota_setting: {
             trust_quota_usd: settings['quota_setting.trust_quota_usd'],
@@ -97,6 +99,12 @@ const BILLING_SECTIONS = [
               settings['general_setting.custom_currency_symbol'] ?? '¤',
             custom_currency_exchange_rate:
               settings['general_setting.custom_currency_exchange_rate'] ?? 1,
+            pricing_conversion_enabled:
+              settings['general_setting.pricing_conversion_enabled'] ?? false,
+            pricing_currency_symbol:
+              settings['general_setting.pricing_currency_symbol'] ?? '¥',
+            pricing_currency_rate:
+              settings['general_setting.pricing_currency_rate'] ?? 1,
           },
         }}
       />
@@ -197,6 +205,29 @@ const BILLING_SECTIONS = [
           enabled: settings['checkin_setting.enabled'],
           minQuota: settings['checkin_setting.min_quota'],
           maxQuota: settings['checkin_setting.max_quota'],
+        }}
+      />
+    ),
+  },
+  {
+    id: 'red-packet',
+    titleKey: 'Balance Red Packet',
+    build: (settings: BillingSettings) => (
+      <RedPacketSettingsSection
+        defaultValues={{
+          enabled: settings['red_packet_setting.enabled'] ?? true,
+          minAmount: settings['red_packet_setting.min_amount'] ?? 600,
+          maxAmount: settings['red_packet_setting.max_amount'] ?? 6000,
+          dailyLimit: settings['red_packet_setting.daily_limit'] ?? 1,
+          maxCount: settings['red_packet_setting.max_count'] ?? 100,
+          webhookEnabled: settings['red_packet_setting.webhook_enabled'] ?? false,
+          webhookUrl: settings['red_packet_setting.webhook_url'] ?? '',
+          webhookMethod: settings['red_packet_setting.webhook_method'] ?? 'POST',
+          webhookTokenConfigured: Boolean(
+            settings['red_packet_setting.webhook_token_configured']
+          ),
+          webhookBodyTemplate:
+            settings['red_packet_setting.webhook_body_template'] ?? '',
         }}
       />
     ),

@@ -170,6 +170,125 @@ func TestConvertOpenAIResponsesRequestToGeminiKeepsCustomToolCalls(t *testing.T)
 	assert.Equal(t, "next turn", got.Contents[2].Parts[0].Text)
 }
 
+func TestConvertGeminiRequestCasaGeminiFixEnablesStreamingFunctionArguments(t *testing.T) {
+	request := &dto.GeminiChatRequest{
+		ToolConfig: &dto.ToolConfig{
+			FunctionCallingConfig: &dto.FunctionCallingConfig{Mode: dto.FunctionCallingConfigMode("ANY")},
+		},
+	}
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "gemini-test",
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelSetting:    dto.ChannelSettings{CasaGeminiFix: true},
+			UpstreamModelName: "gemini-test",
+		},
+	}
+
+	got, err := (&Adaptor{}).ConvertGeminiRequest(nil, info, request)
+
+	require.NoError(t, err)
+	converted, ok := got.(*dto.GeminiChatRequest)
+	require.True(t, ok)
+	require.NotNil(t, converted.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+	assert.True(t, *converted.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+}
+
+func TestConvertGeminiRequestCasaGeminiFixDisabledPreservesFunctionConfig(t *testing.T) {
+	request := &dto.GeminiChatRequest{
+		ToolConfig: &dto.ToolConfig{
+			FunctionCallingConfig: &dto.FunctionCallingConfig{Mode: dto.FunctionCallingConfigMode("ANY")},
+		},
+	}
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "gemini-test",
+		ChannelMeta: &relaycommon.ChannelMeta{
+			UpstreamModelName: "gemini-test",
+		},
+	}
+
+	got, err := (&Adaptor{}).ConvertGeminiRequest(nil, info, request)
+
+	require.NoError(t, err)
+	converted, ok := got.(*dto.GeminiChatRequest)
+	require.True(t, ok)
+	assert.Nil(t, converted.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+}
+
+func TestConvertGeminiRequestCasaGeminiFixCreatesFunctionConfigWhenAbsent(t *testing.T) {
+	request := &dto.GeminiChatRequest{}
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "gemini-test",
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelSetting:    dto.ChannelSettings{CasaGeminiFix: true},
+			UpstreamModelName: "gemini-test",
+		},
+	}
+
+	got, err := (&Adaptor{}).ConvertGeminiRequest(nil, info, request)
+
+	require.NoError(t, err)
+	converted, ok := got.(*dto.GeminiChatRequest)
+	require.True(t, ok)
+	require.NotNil(t, converted.ToolConfig)
+	require.NotNil(t, converted.ToolConfig.FunctionCallingConfig)
+	require.NotNil(t, converted.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+	assert.True(t, *converted.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+}
+
+func TestConvertOpenAIResponsesRequestCasaGeminiFixAppliesStreamingArguments(t *testing.T) {
+	req := dto.OpenAIResponsesRequest{
+		Model: "gemini-test",
+		Input: mustGeminiRawMessage(t, "lookup weather"),
+		Tools: mustGeminiRawMessage(t, []map[string]any{
+			{"type": "function", "name": "lookup", "parameters": map[string]any{"type": "object"}},
+		}),
+	}
+	info := &relaycommon.RelayInfo{
+		OriginModelName: req.Model,
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelSetting:    dto.ChannelSettings{CasaGeminiFix: true},
+			UpstreamModelName: req.Model,
+		},
+	}
+
+	got, err := (&Adaptor{}).ConvertOpenAIResponsesRequest(nil, info, req)
+
+	require.NoError(t, err)
+	geminiReq, ok := got.(*dto.GeminiChatRequest)
+	require.True(t, ok)
+	require.NotNil(t, geminiReq.ToolConfig)
+	require.NotNil(t, geminiReq.ToolConfig.FunctionCallingConfig)
+	require.NotNil(t, geminiReq.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+	assert.True(t, *geminiReq.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+}
+
+func TestConvertClaudeRequestCasaGeminiFixAppliesStreamingArguments(t *testing.T) {
+	maxTokens := uint(64)
+	req := &dto.ClaudeRequest{
+		Model:     "gemini-test",
+		MaxTokens: &maxTokens,
+		Messages:  []dto.ClaudeMessage{{Role: "user", Content: "lookup weather"}},
+		Tools:     []dto.Tool{{Name: "lookup", InputSchema: map[string]any{"type": "object"}}},
+	}
+	info := &relaycommon.RelayInfo{
+		OriginModelName: req.Model,
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelSetting:    dto.ChannelSettings{CasaGeminiFix: true},
+			UpstreamModelName: req.Model,
+		},
+	}
+
+	got, err := (&Adaptor{}).ConvertClaudeRequest(nil, info, req)
+
+	require.NoError(t, err)
+	geminiReq, ok := got.(*dto.GeminiChatRequest)
+	require.True(t, ok)
+	require.NotNil(t, geminiReq.ToolConfig)
+	require.NotNil(t, geminiReq.ToolConfig.FunctionCallingConfig)
+	require.NotNil(t, geminiReq.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+	assert.True(t, *geminiReq.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
+}
+
 func mustConvertResponsesToGemini(t *testing.T, req dto.OpenAIResponsesRequest) *dto.GeminiChatRequest {
 	t.Helper()
 	info := &relaycommon.RelayInfo{

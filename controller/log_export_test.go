@@ -75,6 +75,12 @@ func useLogExportDatabases(t *testing.T, mainDB *gorm.DB, logDB *gorm.DB, mainTy
 	common.SetDatabaseTypes(mainType, logType)
 	common.RedisEnabled, common.MemoryCacheEnabled = false, false
 	t.Cleanup(func() {
+		for _, db := range []*gorm.DB{mainDB, logDB} {
+			connection, err := db.DB()
+			if err == nil {
+				_ = connection.Close()
+			}
+		}
 		model.DB, model.LOG_DB = previousDB, previousLogDB
 		common.SetDatabaseTypes(previousMain, previousLog)
 		common.RedisEnabled, common.MemoryCacheEnabled = previousRedis, previousMemory
@@ -146,6 +152,93 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "primary", all[2]["channel_name"])
 			assert.Contains(t, all[2]["other"], "admin_info")
 			assert.Equal(t, true, all[3]["success"])
+		})
+	}
+}
+
+func TestLogExcludeSelfDatabaseMatrix(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		kind, env string
+		typ       common.DatabaseType
+	}{
+		{"sqlite", "", common.DatabaseTypeSQLite},
+		{"mysql", "AUDIT_MYSQL_DSN", common.DatabaseTypeMySQL},
+		{"postgres", "AUDIT_POSTGRES_DSN", common.DatabaseTypePostgreSQL},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if tc.env != "" && dsn == "" {
+				t.Skip(tc.env + " is not configured")
+			}
+			db, _ := newAuditTestDatabase(t, tc.kind, dsn)
+			useLogExportDatabases(t, db, db, tc.typ, tc.typ)
+			require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Log{}, &model.Task{}, &model.Midjourney{}))
+			versionSQL := "SELECT version()"
+			if tc.kind == "sqlite" {
+				versionSQL = "SELECT sqlite_version()"
+			}
+			var version string
+			require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+			t.Logf("database: %s %s", tc.kind, version)
+			now := time.Now().Unix()
+			for _, log := range []model.Log{
+				{UserId: 1, Username: "alice", CreatedAt: now - 10, Type: model.LogTypeConsume, Quota: 100, PromptTokens: 10, CompletionTokens: 20, RequestId: "self"},
+				{UserId: 2, Username: "bob", CreatedAt: now - 20, Type: model.LogTypeConsume, Quota: 200, PromptTokens: 20, CompletionTokens: 30, RequestId: "other-new"},
+				{UserId: 2, Username: "bob", CreatedAt: now - 30, Type: model.LogTypeError, RequestId: "other-error"},
+			} {
+				require.NoError(t, db.Create(&log).Error)
+			}
+			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-3600, now+3600)
+			all := callLogHandler(t, GetAllLogs, 1, common.RoleAdminUser, query)[0]
+			require.Equal(t, true, all["success"])
+			assert.EqualValues(t, 3, all["data"].(map[string]any)["total"])
+			for _, role := range []int{common.RoleAdminUser, common.RoleRootUser} {
+				filtered := callLogHandler(t, GetAllLogs, 1, role, query+"&exclude_self=true&exclude_user_id=2&page_size=1&p=2")[0]
+				require.Equal(t, true, filtered["success"])
+				data := filtered["data"].(map[string]any)
+				assert.EqualValues(t, 2, data["total"])
+				items := data["items"].([]any)
+				require.Len(t, items, 1)
+				assert.Equal(t, "other-error", items[0].(map[string]any)["request_id"])
+			}
+			filteredExport := callLogHandler(t, ExportAllLogs, 1, common.RoleAdminUser, query+"&exclude_self=true")
+			assert.Equal(t, []any{"other-new", "other-error"}, exportedRequestIds(filteredExport))
+			assert.EqualValues(t, 2, filteredExport[len(filteredExport)-1]["data"].(map[string]any)["count"])
+			for _, exclude := range []string{"", "&exclude_self=false", "&exclude_self=invalid"} {
+				stat := callLogHandler(t, GetLogsStat, 1, common.RoleAdminUser, query+exclude)[0]
+				require.Equal(t, true, stat["success"])
+				assert.Equal(t, map[string]any{"quota": float64(300), "rpm": float64(2), "tpm": float64(80)}, stat["data"])
+			}
+			stat := callLogHandler(t, GetLogsStat, 1, common.RoleAdminUser, query+"&exclude_self=true")[0]
+			require.Equal(t, true, stat["success"])
+			assert.Equal(t, map[string]any{"quota": float64(200), "rpm": float64(1), "tpm": float64(50)}, stat["data"])
+			own := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query+"&exclude_self=true")[0]
+			require.Equal(t, true, own["success"])
+			assert.EqualValues(t, 1, own["data"].(map[string]any)["total"])
+			assert.Equal(t, []any{"self"}, exportedRequestIds(callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, query+"&exclude_self=true")))
+			matched := callLogHandler(t, GetAllLogs, 1, common.RoleAdminUser, query+"&exclude_self=true&username=alice")[0]
+			assert.EqualValues(t, 0, matched["data"].(map[string]any)["total"])
+			for _, userID := range []int{1, 2, 2} {
+				require.NoError(t, db.Create(&model.Task{UserId: userID, TaskID: fmt.Sprintf("task-%d", userID), SubmitTime: now}).Error)
+				require.NoError(t, db.Create(&model.Midjourney{UserId: userID, MjId: fmt.Sprintf("mj-%d", userID), SubmitTime: now * 1000}).Error)
+			}
+			taskFilter := model.SyncTaskQueryParams{ExcludeUserId: 1}
+			assert.EqualValues(t, 2, model.TaskCountAllTasks(taskFilter))
+			tasks := model.TaskGetAllTasks(1, 1, taskFilter)
+			require.Len(t, tasks, 1)
+			assert.Equal(t, 2, tasks[0].UserId)
+			mjFilter := model.TaskQueryParams{ExcludeUserId: 1}
+			assert.EqualValues(t, 2, model.CountAllTasks(mjFilter))
+			mj := model.GetAllTasks(1, 1, mjFilter)
+			require.Len(t, mj, 1)
+			assert.Equal(t, 2, mj[0].UserId)
+			mjList := callLogHandler(t, GetAllMidjourney, 1, common.RoleAdminUser, "exclude_self=true")[0]
+			assert.EqualValues(t, 2, mjList["data"].(map[string]any)["total"])
+			for _, handler := range []gin.HandlerFunc{GetUserTask, GetUserMidjourney} {
+				self := callLogHandler(t, handler, 1, common.RoleCommonUser, "exclude_self=true")[0]
+				assert.EqualValues(t, 1, self["data"].(map[string]any)["total"])
+			}
 		})
 	}
 }

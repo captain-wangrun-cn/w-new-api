@@ -40,6 +40,17 @@ export async function getSystemOptions() {
 }
 
 export async function updateSystemOption(request: UpdateOptionRequest) {
+  if (request.key === 'console_setting.upstream_quota_api_key') {
+    try {
+      const res = await api.put<UpdateOptionResponse>('/api/option/', {
+        ...request,
+      })
+      return res.data
+    } catch {
+      // Axios errors include the request body; keep credentials out of caches.
+      throw new Error('Failed to update setting')
+    }
+  }
   const res = await api.put<UpdateOptionResponse>('/api/option/', request)
   return res.data
 }

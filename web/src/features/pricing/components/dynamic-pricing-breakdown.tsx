@@ -49,6 +49,7 @@ import { formatBillingCondition } from '../lib/billing-expression/condition-disp
 import { compileBillingExpression } from '../lib/billing-expression/parser'
 import { isBreakdownTierMatched } from '../lib/breakdown-tier-match'
 import {
+  formatDynamicUnitPrice,
   formatTaskUsageUnitPrice,
   type DynamicPriceLabelKind,
   type DynamicPriceOptions,
@@ -197,10 +198,8 @@ function formatBreakdownConditionSummary(
 function formatBreakdownPrice(
   value: number,
   field: BreakdownPriceField,
-  symbol: string,
-  rate: number,
-  t: (key: string) => string,
   taskPriceOptions: DynamicPricingBreakdownProps['taskPriceOptions'],
+  t: (key: string) => string,
   language: string
 ): string {
   const amount =
@@ -208,7 +207,11 @@ function formatBreakdownPrice(
     field.unit === 'request' ||
     field.unit === 'image'
       ? formatTaskUsageUnitPrice(value, { tokenUnit: 'M', ...taskPriceOptions })
-      : `${symbol}${(value * rate).toFixed(4)}`
+      : formatDynamicUnitPrice(value, {
+          tokenUnit: 'M',
+          showCurrencySymbol: true,
+          ...taskPriceOptions,
+        })
   if (field.unit === 'second') return `${amount}/${t('s')}`
   if (field.unit === 'count') {
     return `${amount}/${taskUsageUnitLabel(field, language, t('unit'))}`
@@ -293,20 +296,8 @@ export function DynamicPricingBreakdown({
 }: DynamicPricingBreakdownProps) {
   const { t, i18n } = useTranslation()
   const expr = billingExpr || ''
-  const currency = useSystemConfigStore((s) => s.config.currency)
-
-  const { symbol, rate } = useMemo(() => {
-    if (currency.quotaDisplayType === 'CNY') {
-      return { symbol: '¥', rate: currency.usdExchangeRate || 7 }
-    }
-    if (currency.quotaDisplayType === 'CUSTOM') {
-      return {
-        symbol: currency.customCurrencySymbol || '¤',
-        rate: currency.customCurrencyExchangeRate || 1,
-      }
-    }
-    return { symbol: '$', rate: 1 }
-  }, [currency])
+  useSystemConfigStore((s) => s.config.currency)
+  useSystemConfigStore((s) => s.config.pricingConversion)
 
   const { tiers, ruleGroups } = useMemo(() => {
     const split = splitBillingExprAndRequestRules(expr)
@@ -557,17 +548,12 @@ export function DynamicPricingBreakdown({
                               compact ? 'text-xs' : 'text-sm font-semibold'
                             )}
                           >
-                            {value > 0 ||
-                            ((field.unit === 'request' ||
-                              field.unit === 'image') &&
-                              Number.isFinite(value))
+                            {Number.isFinite(value) && value >= 0
                               ? formatBreakdownPrice(
                                   value,
                                   field,
-                                  symbol,
-                                  rate,
-                                  t,
                                   taskPriceOptions,
+                                  t,
                                   i18n.language
                                 )
                               : '-'}
@@ -674,17 +660,13 @@ export function DynamicPricingBreakdown({
                 ),
                 cell: (tier: BreakdownTier) => {
                   const value = field.value(tier)
-                  return value > 0 ||
-                    ((field.unit === 'request' || field.unit === 'image') &&
-                      Number.isFinite(value)) ? (
+                  return Number.isFinite(value) && value >= 0 ? (
                     <span className={cn(!compact && 'font-semibold')}>
                       {formatBreakdownPrice(
                         value,
                         field,
-                        symbol,
-                        rate,
-                        t,
                         taskPriceOptions,
+                        t,
                         i18n.language
                       )}
                     </span>

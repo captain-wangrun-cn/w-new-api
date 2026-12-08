@@ -526,6 +526,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	}
 
+	AppendFundExpressionCost(ctx, relayInfo, other, billingUsage, summary.IsClaudeUsageSemantic)
 	attachQuotaSaturation(ctx, relayInfo, other)
 
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{

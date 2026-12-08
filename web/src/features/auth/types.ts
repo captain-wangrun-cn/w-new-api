@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { CaptchaCredential } from '@/lib/captcha'
 import type { AuthBundle } from '@/stores/auth-store'
 
 import type { LoginResult } from './secure-verification/types'
@@ -27,7 +28,7 @@ import type { LoginResult } from './secure-verification/types'
 export interface LoginPayload {
   username: string
   password: string
-  turnstile?: string
+  captcha?: CaptchaCredential
   passwordEncryptionEnabled?: boolean
 }
 
@@ -42,17 +43,17 @@ export interface RegisterPayload {
   email?: string
   verification_code?: string
   aff_code?: string
-  turnstile?: string
+  captcha?: CaptchaCredential
 }
 
 export interface PasswordResetPayload {
   email: string
-  turnstile?: string
+  captcha?: CaptchaCredential
 }
 
 export interface EmailVerificationPayload {
   email: string
-  turnstile?: string
+  captcha?: CaptchaCredential
 }
 
 export interface BindEmailPayload {
@@ -88,6 +89,9 @@ export interface ApiResponse<T = unknown> {
 // ============================================================================
 
 export interface SystemStatus {
+  upstream_quota_enabled?: boolean
+  setup_guide_enabled?: boolean
+  performance_health_enabled?: boolean
   success?: boolean
   message?: string
   data?: {
@@ -117,6 +121,10 @@ export interface SystemStatus {
     WeChatAccountQRCodeImageURL?: string
     turnstile_check?: boolean
     turnstile_site_key?: string
+    aliyun_captcha_check?: boolean
+    aliyun_captcha_region?: string
+    aliyun_captcha_prefix?: string
+    aliyun_captcha_scene_id?: string
     email_verification?: boolean
     self_use_mode_enabled?: boolean
     display_in_currency?: boolean
@@ -164,6 +172,10 @@ export interface SystemStatus {
   WeChatAccountQRCodeImageURL?: string
   turnstile_check?: boolean
   turnstile_site_key?: string
+  aliyun_captcha_check?: boolean
+  aliyun_captcha_region?: string
+  aliyun_captcha_prefix?: string
+  aliyun_captcha_scene_id?: string
   email_verification?: boolean
   self_use_mode_enabled?: boolean
   display_in_currency?: boolean
@@ -187,6 +199,7 @@ export interface SystemStatus {
   quota_remind_enabled?: boolean
   /** Site default low balance reminder threshold, in quota units */
   quota_remind_threshold?: number
+  red_packet_enabled?: boolean
   [key: string]: unknown
 }
 

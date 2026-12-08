@@ -11,7 +11,29 @@ type ConsoleSetting struct {
 	UptimeKumaEnabled    bool   `json:"uptime_kuma_enabled"`   // 是否启用 Uptime Kuma 面板
 	AnnouncementsEnabled bool   `json:"announcements_enabled"` // 是否启用系统公告面板
 	FAQEnabled           bool   `json:"faq_enabled"`           // 是否启用常见问答面板
+
+	SetupGuideEnabled           bool   `json:"setup_guide_enabled"`          // 是否启用设置引导面板
+	PerformanceHealthEnabled    bool   `json:"performance_health_enabled"`   // 是否启用性能与健康状况面板
+	UpstreamQuotaEnabled        bool   `json:"upstream_quota_enabled"`       // 是否启用上游额度面板
+	UpstreamQuotaProviders      string `json:"upstream_quota_providers"`     // 上游额度展示的供应商筛选 (JSON 数组字符串)
+	UpstreamQuotaModelTypes     string `json:"upstream_quota_model_types"`   // 上游额度展示的模型类型筛选 (JSON 数组字符串)
+	UpstreamQuotaDisplayNames   string `json:"upstream_quota_display_names"` // 上游额度展示的模型类型显示别名 (JSON 对象字符串)
+	UpstreamQuotaBaseURL        string `json:"upstream_quota_base_url"`
+	UpstreamQuotaAPIKey         string `json:"upstream_quota_api_key"`
+	UpstreamQuotaRefreshSeconds int    `json:"upstream_quota_refresh_seconds"`
 }
+
+// 上游额度面板支持的固定供应商 ID 与模型类型 ID。
+var (
+	UpstreamQuotaProviderIDs  = []string{"codex", "antigravity", "xai", "other"}
+	UpstreamQuotaModelTypeIDs = []string{"codex", "claude-gpt", "gemini", "gemini-argon", "other"}
+)
+
+// UpstreamQuotaSelectionAll 表示不过滤的通配选择。
+const UpstreamQuotaSelectionAll = "*"
+
+// UpstreamQuotaDisplayNameKeys 是显示别名支持的固定模型类型 ID（codex/xai 由前端映射为 GPT/Grok）。
+var UpstreamQuotaDisplayNameKeys = []string{"codex", "claude-gpt", "gemini", "gemini-argon", "xai", "other"}
 
 // 默认配置
 var defaultConsoleSetting = ConsoleSetting{
@@ -23,6 +45,14 @@ var defaultConsoleSetting = ConsoleSetting{
 	UptimeKumaEnabled:    true,
 	AnnouncementsEnabled: true,
 	FAQEnabled:           true,
+
+	SetupGuideEnabled:           true,
+	PerformanceHealthEnabled:    true,
+	UpstreamQuotaEnabled:        true,
+	UpstreamQuotaProviders:      `["*"]`,
+	UpstreamQuotaModelTypes:     `["*"]`,
+	UpstreamQuotaDisplayNames:   `{}`,
+	UpstreamQuotaRefreshSeconds: 300,
 }
 
 // 全局实例

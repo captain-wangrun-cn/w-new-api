@@ -16,7 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import {
+  formatBillingCurrencyFromUSD,
+  formatConvertedBillingCurrencyFromUSD,
+  getPricingConversionConfig,
+} from '@/lib/currency'
 
 import { TOKEN_UNIT_DIVISORS } from '../constants'
 import type {
@@ -35,7 +39,9 @@ import {
   type ParsedTaskTier,
   type ParsedTier,
 } from './billing-expr'
+import { flattenBinary } from './billing-expression/display'
 import { compileBillingExpression } from './billing-expression/parser'
+import { evaluateBillingCondition } from './billing-expression/runtime'
 import { getDisplayGroupRatio } from './model-helpers'
 import { withPluginPricing } from './plugin-pricing'
 import {
@@ -54,6 +60,8 @@ export type DynamicPriceOptions = {
   groupRatioMultiplier?: number
   usageSchema?: BillingUsageSchema
   now?: Date
+  /** Only conditions resolvable without a request are applied to marketplace prices. */
+  applyRequestMultipliers?: boolean
 }
 
 export type DynamicPriceLabelKind = 'i18n' | 'schema'
@@ -198,6 +206,23 @@ function applyRechargeRate(
   return (price * priceRate) / usdExchangeRate
 }
 
+function formatDynamicPrice(
+  displayPrice: number,
+  options: DynamicPriceOptions
+): string {
+  const precisionOptions = {
+    showSymbol: options.showCurrencySymbol ?? true,
+    digitsLarge: 4,
+    digitsSmall: 6,
+    abbreviate: false,
+  }
+  const conversion = getPricingConversionConfig()
+  if ((options.showRechargePrice ?? false) && conversion.enabled) {
+    return formatConvertedBillingCurrencyFromUSD(displayPrice, precisionOptions)
+  }
+  return formatBillingCurrencyFromUSD(displayPrice, precisionOptions)
+}
+
 export function formatDynamicUnitPrice(
   valuePerMillionTokens: number,
   options: DynamicPriceOptions
@@ -215,12 +240,7 @@ export function formatDynamicUnitPrice(
     usdExchangeRate
   )
 
-  return formatBillingCurrencyFromUSD(displayPrice, {
-    showSymbol: options.showCurrencySymbol ?? true,
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
-  })
+  return formatDynamicPrice(displayPrice, options)
 }
 
 export function formatTaskUsageUnitPrice(
@@ -238,12 +258,7 @@ export function formatTaskUsageUnitPrice(
     usdExchangeRate
   )
 
-  return formatBillingCurrencyFromUSD(displayPrice, {
-    showSymbol: options.showCurrencySymbol ?? true,
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
-  })
+  return formatDynamicPrice(displayPrice, options)
 }
 
 export function getDynamicPricingTiers(
@@ -383,6 +398,30 @@ export function getDynamicPriceEntries(
   })
 }
 
+export function getCurrentRequestMultiplier(
+  expression: string,
+  now: Date
+): number {
+  const { requestRuleExpr } = splitBillingExprAndRequestRules(expression)
+  if (!requestRuleExpr) return 1
+  const compiled = compileBillingExpression(requestRuleExpr)
+  if (compiled.status !== 'ready') return 1
+  let multiplier = 1
+  for (const factor of flattenBinary(compiled.ast, '*')) {
+    const rule = compiled.requestRules.find((item) => item.node === factor)
+    if (
+      !rule ||
+      evaluateBillingCondition(compiled, rule.condition, now) !== true
+    ) {
+      continue
+    }
+    if (!Number.isFinite(rule.multiplier) || rule.multiplier < 0) return 1
+    multiplier *= rule.multiplier
+    if (!Number.isFinite(multiplier)) return 1
+  }
+  return multiplier
+}
+
 export function getDynamicPricingSummary(
   model: PricingModel,
   options: DynamicPriceOptions
@@ -506,7 +545,27 @@ export function getDynamicPricingSummary(
   const summaryTiers = timeTiers ?? tiers
   const tier = isTaskUsage
     ? (summaryTiers.at(-1) ?? null)
-    : (summaryTiers[0] ?? null)
+    : (summaryTiers.find(
+        (item) =>
+          !isTaskPricingTier(item) &&
+          item.conditions.every((condition) => {
+            // Marketplace previews have no input context. Keep output-only
+            // tier ordering, but never select a long-input tier by its position.
+            if (condition.var === 'c') return true
+            switch (condition.op) {
+              case '<':
+                return 0 < condition.value
+              case '<=':
+                return 0 <= condition.value
+              case '>':
+                return 0 > condition.value
+              case '>=':
+                return 0 >= condition.value
+            }
+          })
+      ) ??
+      summaryTiers[0] ??
+      null)
   let entries = getDynamicPriceEntries(tier, {
     ...options,
     usageSchema: model.billing_usage_schema,
@@ -558,6 +617,35 @@ export function getDynamicPricingSummary(
     })
   }
   const rawExpression = model.billing_expr || ''
+  const multiplier =
+    options.applyRequestMultipliers === false
+      ? 1
+      : getCurrentRequestMultiplier(rawExpression, options.now ?? new Date())
+  if (multiplier !== 1) {
+    entries = entries.map((entry) => {
+      const format = entry.variable
+        ? formatDynamicUnitPrice
+        : formatTaskUsageUnitPrice
+      const value = entry.value * multiplier
+      const minValue =
+        entry.minValue === undefined ? undefined : entry.minValue * multiplier
+      const maxValue =
+        entry.maxValue === undefined ? undefined : entry.maxValue * multiplier
+      return {
+        ...entry,
+        value,
+        minValue,
+        maxValue,
+        formatted: format(value, options),
+        formattedRange:
+          minValue !== undefined &&
+          maxValue !== undefined &&
+          minValue !== maxValue
+            ? `${format(minValue, options)} – ${format(maxValue, options)}`
+            : undefined,
+      }
+    })
+  }
 
   return {
     tiers,
@@ -619,9 +707,17 @@ export function getCardExamplePrice(
   const result = evaluateTaskVisualConfig(config, firstExample.facts, schema)
   if (!result) return null
 
+  const multiplier =
+    options.applyRequestMultipliers === false
+      ? 1
+      : getCurrentRequestMultiplier(
+          model.billing_expr || '',
+          options.now ?? new Date()
+        )
+  const total = result.total * multiplier
   return {
     label: firstExample.label,
-    total: result.total,
-    formatted: formatTaskUsageUnitPrice(result.total, options),
+    total,
+    formatted: formatTaskUsageUnitPrice(total, options),
   }
 }

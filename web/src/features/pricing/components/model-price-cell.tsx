@@ -19,11 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getCurrencyLabel } from '@/lib/currency'
+import { getCurrencyLabel, getPricingConversionConfig } from '@/lib/currency'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
+import { usePricingCurrencyDisplayPreference } from '../hooks/use-pricing-currency-display'
 import {
   getDynamicDisplayGroupRatio,
   getDynamicPriceUnitLabelKey,
@@ -50,9 +51,17 @@ export function ModelPriceCell(props: {
 }) {
   const { t, i18n } = useTranslation()
   const currency = useSystemConfigStore((state) => state.config.currency)
-  const currencyLabel =
-    currency.quotaDisplayType === 'TOKENS' ? 'USD' : getCurrencyLabel()
+  const pricingConversion = useSystemConfigStore(
+    (state) => state.config.pricingConversion
+  )
+  const display = usePricingCurrencyDisplayPreference()
   const options = props.options ?? {}
+  const conversion = getPricingConversionConfig()
+  let currencyLabel =
+    currency.quotaDisplayType === 'TOKENS' ? 'USD' : getCurrencyLabel()
+  if (conversion.enabled && (options.showRechargePrice || display.converted)) {
+    currencyLabel = conversion.symbol
+  }
   const tokenUnit = options.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const billingTime = useBillingTime(props.model.billing_expr)
@@ -81,6 +90,7 @@ export function ModelPriceCell(props: {
       options.selectedGroup,
       billingTime,
       currency,
+      pricingConversion,
     ]
   )
   let metrics: Array<{ label: string; value: string }>
@@ -250,6 +260,7 @@ export function ModelPriceCell(props: {
               {metric.label}
             </span>
             <span
+              data-marketplace-price
               className='min-w-0 font-mono text-sm break-words whitespace-normal tabular-nums'
               title={metric.value}
             >

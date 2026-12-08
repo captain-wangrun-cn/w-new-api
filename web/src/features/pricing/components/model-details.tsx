@@ -650,6 +650,9 @@ function PriceSection(props: {
   const baseGroupKey = '_base'
   const baseGroupRatioMap = { [baseGroupKey]: 1 }
   const currency = useSystemConfigStore((state) => state.config.currency)
+  const conversion = useSystemConfigStore(
+    (state) => state.config.pricingConversion
+  )
   const billingTime = useBillingTime(props.model.billing_expr)
   const dynamicSummary = useMemo(
     () =>
@@ -671,6 +674,40 @@ function PriceSection(props: {
       props.usdExchangeRate,
       billingTime,
       currency,
+      conversion,
+    ]
+  )
+
+  const originalDynamicEntries = useMemo(
+    () => {
+      if (!dynamicSummary?.hasRequestRules) {
+        return new Map<string, DynamicPriceEntry>()
+      }
+      const originalSummary = getDynamicPricingSummary(props.model, {
+        now: billingTime === undefined ? undefined : new Date(billingTime),
+        tokenUnit: props.tokenUnit,
+        showRechargePrice: props.showRechargePrice,
+        priceRate: props.priceRate,
+        usdExchangeRate: props.usdExchangeRate,
+        groupRatioMultiplier: 1,
+        applyRequestMultipliers: false,
+      })
+      return new Map(
+        originalSummary?.entries.map((entry) => [entry.key, entry])
+      )
+    },
+    // Currency is read indirectly by the price formatter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      dynamicSummary,
+      props.model,
+      props.tokenUnit,
+      props.showRechargePrice,
+      props.priceRate,
+      props.usdExchangeRate,
+      billingTime,
+      currency,
+      conversion,
     ]
   )
 
@@ -745,6 +782,11 @@ function PriceSection(props: {
     return (
       <section>
         <SectionTitle>{t('Base Price')}</SectionTitle>
+        {dynamicSummary.hasRequestRules && (
+          <p className='text-muted-foreground mb-2 text-xs'>
+            {t('Price after conditional multipliers')}
+          </p>
+        )}
         {dynamicSummary.providerCount && (
           <p className='text-muted-foreground mb-2 text-xs'>
             {t('{{count}} providers', { count: dynamicSummary.providerCount })}
@@ -785,6 +827,18 @@ function PriceSection(props: {
                       / {unitLabel}
                     </span>
                   </div>
+                  {originalDynamicEntries.has(entry.key) && (
+                    <p className='text-muted-foreground mt-1 text-xs'>
+                      {t('Price before conditional multipliers')}:{' '}
+                      <span className='font-mono tabular-nums'>
+                        {originalDynamicEntries.get(entry.key)
+                          ?.formattedRange ??
+                          originalDynamicEntries.get(entry.key)?.formatted}
+                        {' / '}
+                        {unitLabel}
+                      </span>
+                    </p>
+                  )}
                 </div>
               )
             })}
@@ -814,11 +868,25 @@ function PriceSection(props: {
                     <span className='text-muted-foreground/70 text-sm'>
                       <DynamicPriceEntryLabel entry={entry} />
                     </span>
-                    <span className='text-muted-foreground font-mono text-sm tabular-nums'>
-                      {entry.formattedRange ?? entry.formatted}
-                      <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
-                        / {unitLabel}
+                    <span className='text-muted-foreground text-right text-sm'>
+                      <span className='font-mono tabular-nums'>
+                        {entry.formattedRange ?? entry.formatted}
+                        <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
+                          / {unitLabel}
+                        </span>
                       </span>
+                      {originalDynamicEntries.has(entry.key) && (
+                        <span className='mt-1 block text-xs'>
+                          {t('Price before conditional multipliers')}:{' '}
+                          <span className='font-mono tabular-nums'>
+                            {originalDynamicEntries.get(entry.key)
+                              ?.formattedRange ??
+                              originalDynamicEntries.get(entry.key)?.formatted}
+                            {' / '}
+                            {unitLabel}
+                          </span>
+                        </span>
+                      )}
                     </span>
                   </div>
                 )

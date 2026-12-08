@@ -50,12 +50,12 @@ function StatBadge(props: {
 
 export function CommonLogsStats() {
   const { t } = useTranslation()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { isAdminView: isAdmin, excludeSelf } = useLogsViewScope()
   const searchParams = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+    queryKey: ['usage-logs-stats', isAdmin, searchParams, excludeSelf],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
@@ -63,6 +63,7 @@ export function CommonLogsStats() {
         searchParams,
         columnFilters: [],
         isAdmin,
+        excludeSelf,
       })
 
       const result = isAdmin
@@ -73,7 +74,15 @@ export function CommonLogsStats() {
         ? result.data || DEFAULT_LOG_STATS
         : DEFAULT_LOG_STATS
     },
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => {
+      if (
+        previousQuery?.queryKey[1] === isAdmin &&
+        previousQuery.queryKey[3] === excludeSelf
+      ) {
+        return previousData
+      }
+      return undefined
+    },
   })
 
   if (isLoading) {

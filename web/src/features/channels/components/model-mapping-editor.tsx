@@ -55,10 +55,27 @@ export type ModelMappingDraftRequest = {
 
 type ModelMappingEditorProps = {
   value: string
-  onChange: (value: string) => void
+  /**
+   * Receives the serialized mapping. In `visualOnly` mode it also receives a
+   * second argument, `hasIncompleteRows`, true while any row (including a
+   * freshly added empty one) is missing its request or upstream name.
+   */
+  onChange: (value: string, hasIncompleteRows?: boolean) => void
   disabled?: boolean
   sourceModelOptions?: string[]
   targetModelOptions?: string[]
+  /**
+   * Restricts the editor to the visual table: no JSON tab and no template
+   * button, request names stay free-form but upstream names must be picked
+   * from `targetModelOptions` (a saved name outside the options still
+   * displays as the current value, it just is not selectable).
+   */
+  visualOnly?: boolean
+  /** Replaces the default hint under the visual table. */
+  visualDescription?: string
+  /** Column headers and field labels; default to the channel wording. */
+  sourceLabel?: string
+  targetLabel?: string
   /** Shows the batch button; the caller owns the batch dialog. */
   onBatchAdd?: () => void
   /**
@@ -135,6 +152,21 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
     return `mapping-${nextRowIdRef.current}`
   }
 
+  /**
+   * In `visualOnly` mode the caller also learns whether any row is still
+   * incomplete; the plain channel mode keeps the single-argument signature.
+   */
+  const emitChange = (json: string, updatedRows: MappingRow[]) => {
+    if (props.visualOnly) {
+      const incomplete = updatedRows.some(
+        (row) => !row.from.trim() || !row.to.trim()
+      )
+      props.onChange(json, incomplete)
+    } else {
+      props.onChange(json)
+    }
+  }
+
   const rowInputId = (rowId: string, field: MappingField) =>
     `${inputsId}-${rowId}-${field}`
 
@@ -196,19 +228,24 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
     }
   }
 
-  const syncExternalValue = useEffectEvent(() => {
-    lastEmittedRef.current = props.value
-    setJsonValue(props.value)
-    parseJsonToRows(props.value)
-  })
-
   const commit = () => {
     props.onCommit?.(lastEmittedRef.current)
   }
 
-  // Only replace the draft when the external value changes, not on language changes.
+  // Replace the local draft whenever the external value changes (including on
+  // mount), but not on language changes. Syncing during render instead of in
+  // an effect avoids a cascading commit.
+  const [lastSyncedValue, setLastSyncedValue] = useState<string | null>(null)
+  if (lastSyncedValue !== props.value) {
+    setLastSyncedValue(props.value)
+    setJsonValue(props.value)
+    parseJsonToRows(props.value)
+  }
+
+  // Mirror the externally-set value into the commit cursor; ref writes are not
+  // allowed during render, and commit runs from events so this is in time.
   useEffect(() => {
-    syncExternalValue()
+    lastEmittedRef.current = props.value
   }, [props.value])
 
   // A freshly added row exists one commit after the click, so focus it once
@@ -284,7 +321,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
       setJsonError(t('Duplicate source model mappings are not allowed'))
       setJsonValue(DUPLICATE_MAPPING_SENTINEL)
       lastEmittedRef.current = DUPLICATE_MAPPING_SENTINEL
-      props.onChange(DUPLICATE_MAPPING_SENTINEL)
+      emitChange(DUPLICATE_MAPPING_SENTINEL, updatedRows)
       return
     }
 
@@ -292,7 +329,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
     setJsonError(null)
     setJsonValue(json)
     lastEmittedRef.current = json
-    props.onChange(json)
+    emitChange(json, updatedRows)
   }
 
   const handleAddRow = () => {
@@ -381,16 +418,18 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
     >
       <Tabs value={mode} onValueChange={handleModeChange} className='space-y-2'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
-          <TabsList>
-            <TabsTrigger value='visual'>
-              <Table className='h-4 w-4' aria-hidden='true' />
-              {t('Visual')}
-            </TabsTrigger>
-            <TabsTrigger value='json'>
-              <Code className='h-4 w-4' aria-hidden='true' />
-              {t('JSON')}
-            </TabsTrigger>
-          </TabsList>
+          {!props.visualOnly && (
+            <TabsList>
+              <TabsTrigger value='visual'>
+                <Table className='h-4 w-4' aria-hidden='true' />
+                {t('Visual')}
+              </TabsTrigger>
+              <TabsTrigger value='json'>
+                <Code className='h-4 w-4' aria-hidden='true' />
+                {t('JSON')}
+              </TabsTrigger>
+            </TabsList>
+          )}
           <div className='flex items-center gap-3'>
             {props.onBatchAdd && (
               <Button
@@ -404,16 +443,18 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
                 {t('Batch Add')}
               </Button>
             )}
-            <Button
-              type='button'
-              variant='link'
-              size='sm'
-              className='h-auto p-0'
-              onClick={handleFillTemplate}
-              disabled={props.disabled}
-            >
-              {t('Fill Template')}
-            </Button>
+            {!props.visualOnly && (
+              <Button
+                type='button'
+                variant='link'
+                size='sm'
+                className='h-auto p-0'
+                onClick={handleFillTemplate}
+                disabled={props.disabled}
+              >
+                {t('Fill Template')}
+              </Button>
+            )}
           </div>
         </div>
 
@@ -434,11 +475,18 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
         )}
 
         <TabsContent value='visual' className='space-y-2'>
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'Users call the model on the left. The platform forwards the request to the upstream model on the right.'
-            )}
-          </p>
+          {!props.visualDescription && !props.visualOnly && (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Users call the model on the left. The platform forwards the request to the upstream model on the right.'
+              )}
+            </p>
+          )}
+          {props.visualDescription && (
+            <p className='text-muted-foreground text-xs'>
+              {props.visualDescription}
+            </p>
+          )}
           {rows.length > 0 ? (
             <div className='space-y-2'>
               {showFilter && (
@@ -460,8 +508,8 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
                 </div>
               )}
               <div className='grid grid-cols-[1fr_1fr_auto] gap-2 text-sm font-medium'>
-                <div>{t('Request Model Name')}</div>
-                <div>{t('Upstream Model Name')}</div>
+                <div>{t(props.sourceLabel ?? 'Request Model Name')}</div>
+                <div>{t(props.targetLabel ?? 'Upstream Model Name')}</div>
                 <div className='w-10' />
               </div>
               {visibleRows.map((row) => (
@@ -480,7 +528,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
                     emptyText='No matching items'
                     allowCustomValue
                     disabled={props.disabled}
-                    aria-label={t('Request Model Name')}
+                    aria-label={t(props.sourceLabel ?? 'Request Model Name')}
                   />
                   <ComboboxInput
                     id={rowInputId(row.id, 'to')}
@@ -491,9 +539,9 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
                     }
                     placeholder='gpt-3.5-turbo-0125'
                     emptyText='No matching items'
-                    allowCustomValue
+                    allowCustomValue={!props.visualOnly}
                     disabled={props.disabled}
-                    aria-label={t('Upstream Model Name')}
+                    aria-label={t(props.targetLabel ?? 'Upstream Model Name')}
                   />
                   <Button
                     type='button'
@@ -533,22 +581,24 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
             {t('Add Mapping')}
           </Button>
         </TabsContent>
-        <TabsContent value='json' className='space-y-2'>
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'JSON keys are request model names; values are upstream model names.'
-            )}
-          </p>
-          <JsonCodeEditor
-            value={jsonValue}
-            onChange={handleJsonChange}
-            placeholder='{"request-model": "upstream-model"}'
-            disabled={props.disabled}
-            className={jsonError ? 'border-destructive' : undefined}
-            aria-invalid={Boolean(jsonError)}
-            ariaLabel={t('Model Mapping')}
-          />
-        </TabsContent>
+        {!props.visualOnly && (
+          <TabsContent value='json' className='space-y-2'>
+            <p className='text-muted-foreground text-sm'>
+              {t(
+                'JSON keys are request model names; values are upstream model names.'
+              )}
+            </p>
+            <JsonCodeEditor
+              value={jsonValue}
+              onChange={handleJsonChange}
+              placeholder='{"request-model": "upstream-model"}'
+              disabled={props.disabled}
+              className={jsonError ? 'border-destructive' : undefined}
+              aria-invalid={Boolean(jsonError)}
+              ariaLabel={t('Model Mapping')}
+            />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   )

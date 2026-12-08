@@ -227,6 +227,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 
 // SyncTaskQueryParams 用于包含所有搜索条件的结构体，可以根据需求添加更多字段
 type SyncTaskQueryParams struct {
+	ExcludeUserId  int
 	Platform       constant.TaskPlatform
 	ChannelID      string
 	TaskID         string
@@ -326,6 +327,9 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	query := DB
 
 	// 添加过滤条件
+	if queryParams.ExcludeUserId != 0 {
+		query = query.Where("user_id <> ?", queryParams.ExcludeUserId)
+	}
 	if queryParams.ChannelID != "" {
 		query = query.Where("channel_id = ?", queryParams.ChannelID)
 	}
@@ -585,6 +589,9 @@ type TaskQuotaUsage struct {
 func TaskCountAllTasks(queryParams SyncTaskQueryParams) int64 {
 	var total int64
 	query := DB.Model(&Task{})
+	if queryParams.ExcludeUserId != 0 {
+		query = query.Where("user_id <> ?", queryParams.ExcludeUserId)
+	}
 	if queryParams.ChannelID != "" {
 		query = query.Where("channel_id = ?", queryParams.ChannelID)
 	}

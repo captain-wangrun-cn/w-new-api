@@ -82,12 +82,18 @@ func WeChatAuth(c *gin.Context) {
 		}
 	} else {
 		if common.RegisterEnabled {
+			inviterId, _ := model.GetUserIdByAffCode(strings.TrimSpace(c.Query("aff")))
+			if common.RegisterAffCodeRequired && inviterId == 0 {
+				common.ApiErrorT(c, "A valid invitation code is required to register")
+				return
+			}
+			user.InviterId = inviterId
 			user.Username = "wechat_" + strconv.Itoa(model.GetMaxUserId()+1)
 			user.DisplayName = "WeChat User"
 			user.Role = common.RoleCommonUser
 			user.Status = common.UserStatusEnabled
 
-			if err := user.Insert(0); err != nil {
+			if err := user.Insert(inviterId); err != nil {
 				common.ApiError(c, err)
 				return
 			}

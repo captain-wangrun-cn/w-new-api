@@ -45,6 +45,7 @@ export interface SystemConfig {
   demoSiteEnabled?: boolean
   displayTokenStatEnabled?: boolean
   currency: CurrencyConfig
+  pricingConversion: PricingConversionConfig
 }
 
 export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
@@ -54,6 +55,21 @@ export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
   usdExchangeRate: 1,
   customCurrencySymbol: '¤',
   customCurrencyExchangeRate: 1,
+}
+
+export interface PricingConversionConfig {
+  /** Whether the model marketplace shows recharge prices in a target currency */
+  enabled: boolean
+  /** Symbol of the target currency shown for converted model prices */
+  symbol: string
+  /** Target currency units per one site display currency unit */
+  rate: number
+}
+
+export const DEFAULT_PRICING_CONVERSION: PricingConversionConfig = {
+  enabled: false,
+  symbol: '¥',
+  rate: 1,
 }
 
 interface SystemConfigState {
@@ -76,6 +92,7 @@ export const useSystemConfigStore = create<SystemConfigState>()(
         systemName: DEFAULT_SYSTEM_NAME,
         logo: DEFAULT_LOGO,
         currency: { ...DEFAULT_CURRENCY_CONFIG },
+        pricingConversion: { ...DEFAULT_PRICING_CONVERSION },
       },
       loading: true,
       loadedLogoUrl: DEFAULT_LOGO,
@@ -87,6 +104,10 @@ export const useSystemConfigStore = create<SystemConfigState>()(
             currency: {
               ...state.config.currency,
               ...(newConfig.currency ?? {}),
+            },
+            pricingConversion: {
+              ...state.config.pricingConversion,
+              ...(newConfig.pricingConversion ?? {}),
             },
           },
         })),

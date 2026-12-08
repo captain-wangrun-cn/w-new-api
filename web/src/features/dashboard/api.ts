@@ -22,6 +22,10 @@ import type {
   FlowQuotaDataItem,
   QuotaDataItem,
   UptimeGroupResult,
+  UpstreamQuotaSnapshot,
+  UserLeaderboardData,
+  UserLeaderboardMetric,
+  UserLeaderboardPeriod,
 } from './types'
 
 // ============================================================================
@@ -66,6 +70,18 @@ export async function getUserQuotaDataByUsers(params: {
   return res.data
 }
 
+export async function getUserLeaderboard(
+  period: UserLeaderboardPeriod,
+  metric: UserLeaderboardMetric = 'tokens'
+) {
+  const res = await api.get<{
+    success: boolean
+    data: UserLeaderboardData
+    message?: string
+  }>('/api/data/leaderboard', { params: { period, metric } })
+  return res.data
+}
+
 export async function getFlowQuotaDates(
   params: {
     start_timestamp: number
@@ -81,6 +97,15 @@ export async function getFlowQuotaDates(
     data?: FlowQuotaDataItem[]
     message?: string
   }>(endpoint, { params })
+  return res.data
+}
+
+export async function getUpstreamQuota(signal?: AbortSignal) {
+  const res = await api.get<{
+    success: boolean
+    data: UpstreamQuotaSnapshot
+    message?: string
+  }>('/api/upstream/quota', { signal, disableDuplicate: true })
   return res.data
 }
 

@@ -37,6 +37,8 @@ relay.group_saturated: "当前分组负载已饱和，请稍后再试，或升�
 relay.group_upstream_saturated: "当前分组上游负载已饱和，请稍后再试"
 relay.retry_get_channel_failed: "获取分组 {{.Group}} 下模型 {{.Model}} 的可用渠道失败（retry）: {{.Error}}"
 relay.retry_no_available_channel: "分组 {{.Group}} 下模型 {{.Model}} 的可用渠道不存在（retry）"
+relay.input_context_exceeded: "输入上下文共 {{.Input}} tokens（包含缓存内容），超过此渠道的 {{.Limit}} tokens 上限"
+relay.input_context_unverifiable: "此渠道已限制输入上下文长度。服务端历史、保存的提示词、外部缓存引用和实时会话无法在本地计数，请改为发送完整输入上下文"
 relay.access_token_unsupported: "暂不支持使用 access token"
 
 # Emails and the name of the token created at registration

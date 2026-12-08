@@ -81,8 +81,10 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   useSystemConfigStore,
   DEFAULT_CURRENCY_CONFIG,
+  DEFAULT_PRICING_CONVERSION,
   type CurrencyConfig,
   type CurrencyDisplayType,
+  type PricingConversionConfig,
 } from '@/stores/system-config-store'
 
 export interface CurrencyFormatOptions {
@@ -242,6 +244,54 @@ function mergeOptions(
     showSymbol: options.showSymbol ?? DEFAULT_FORMAT_OPTIONS.showSymbol,
     locale: options.locale ?? DEFAULT_FORMAT_OPTIONS.locale,
   }
+}
+
+/** Read the marketplace pricing-conversion config with safe fallbacks. */
+export function getPricingConversionConfig(): PricingConversionConfig {
+  const conversion =
+    useSystemConfigStore.getState().config?.pricingConversion ??
+    DEFAULT_PRICING_CONVERSION
+  return {
+    enabled: conversion.enabled === true,
+    symbol: conversion.symbol?.trim() || DEFAULT_PRICING_CONVERSION.symbol,
+    rate:
+      typeof conversion.rate === 'number' &&
+      Number.isFinite(conversion.rate) &&
+      conversion.rate > 0
+        ? conversion.rate
+        : DEFAULT_PRICING_CONVERSION.rate,
+  }
+}
+
+/**
+ * Format a USD amount in the marketplace target currency.
+ *
+ * The target amount is `USD × effective site-currency rate × target rate`,
+ * where the effective site-currency rate is the exchange rate of the current
+ * display currency (1 for USD, TOKENS falls back to USD). The result uses the
+ * admin-configured target symbol, never tokens, and never mutates global
+ * currency state.
+ */
+export function formatConvertedBillingCurrencyFromUSD(
+  amountUSD: number | null | undefined,
+  options?: CurrencyFormatOptions
+): string {
+  if (amountUSD == null || Number.isNaN(amountUSD)) return '-'
+
+  const { config } = getCurrencyDisplay()
+  const conversion = getPricingConversionConfig()
+  const displayMeta = getBillingDisplayMeta(config)
+  // TOKENS mode has no meaningful site-currency rate; fall back to USD (rate 1).
+  const siteRate = displayMeta.kind === 'tokens' ? 1 : displayMeta.exchangeRate
+  const converted = amountUSD * siteRate * conversion.rate
+  if (!Number.isFinite(converted) || converted < 0) return '-'
+
+  const merged = mergeOptions(options)
+  return formatCurrencyValue(converted, merged, {
+    kind: 'custom',
+    symbol: conversion.symbol,
+    exchangeRate: 1,
+  })
 }
 
 function getFractionDigits(

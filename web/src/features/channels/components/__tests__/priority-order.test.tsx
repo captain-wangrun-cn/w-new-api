@@ -127,8 +127,11 @@ beforeEach(() => {
       return { data: { success: true, data: current } }
     }
     if (url === '/api/channel' || url === '/api/channel/search') {
-      const field = config?.params?.sort_by ?? 'priority'
-      const desc = config?.params?.sort_order !== 'asc'
+      const params = config?.params as
+        | { sort_by?: string; sort_order?: string }
+        | undefined
+      const field = params?.sort_by ?? 'priority'
+      const desc = params?.sort_order !== 'asc'
       const items = current.items
         .map(channel)
         .sort(

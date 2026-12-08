@@ -32,6 +32,9 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 	if admin {
 		filter.Username = c.Query("username")
 		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
+		if excludeSelf, _ := strconv.ParseBool(c.Query("exclude_self")); excludeSelf {
+			filter.ExcludeUserId = c.GetInt("id")
+		}
 	}
 	return filter
 }
@@ -209,7 +212,8 @@ func GetLogsStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	excludeUserId := logFilterFromQuery(c, true).ExcludeUserId
+	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, excludeUserId)
 	if err != nil {
 		common.ApiError(c, err)
 		return

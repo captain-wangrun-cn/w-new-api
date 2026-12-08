@@ -25,6 +25,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMarketplaceConversionRejectsInvalidDisplaySettings(t *testing.T) {
+	for _, tc := range []struct {
+		key   string
+		value string
+	}{
+		{"pricing_currency_rate", "NaN"},
+		{"pricing_currency_rate", "+Inf"},
+		{"pricing_currency_rate", "0"},
+		{"pricing_currency_rate", "-1"},
+		{"pricing_currency_rate", "1000001"},
+		{"pricing_currency_symbol", ""},
+		{"pricing_currency_symbol", "123456789"},
+		{"pricing_currency_symbol", "USD\nEUR"},
+		{"pricing_conversion_enabled", "maybe"},
+	} {
+		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
+			body, err := common.Marshal(OptionUpdateRequest{Key: "general_setting." + tc.key, Value: tc.value})
+			require.NoError(t, err)
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodPut, "/api/option/", strings.NewReader(string(body)))
+			UpdateOption(ctx)
+			assert.Equal(t, http.StatusBadRequest, response.Code)
+			assert.Contains(t, response.Body.String(), `"success":false`)
+		})
+	}
+}
+
 func TestUpdateOptionRejectsInvalidTaskBillingExpressions(t *testing.T) {
 	const pluginKey = "billing-save-probe"
 	const modelName = "billing-save-model"

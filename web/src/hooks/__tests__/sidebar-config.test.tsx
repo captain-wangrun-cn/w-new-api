@@ -73,6 +73,19 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   return result
 }
 
+describe('model square sidebar entry', () => {
+  it('shows the model square link in the console general group', () => {
+    const { result } = sidebarFor()
+    const items = result.current.find((group) => group.id === 'general')?.items
+    const modelSquare = items?.find((item) => item.title === 'Model Square')
+
+    expect(modelSquare).toMatchObject({
+      title: 'Model Square',
+      url: '/model-square',
+    })
+  })
+})
+
 describe('security sidebar visibility', () => {
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
     const { result } = sidebarFor(

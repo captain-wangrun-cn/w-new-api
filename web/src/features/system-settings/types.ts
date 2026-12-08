@@ -159,6 +159,7 @@ export type SiteSettings = {
 export type AuthSettings = {
   PasswordLoginEnabled: boolean
   PasswordRegisterEnabled: boolean
+  RegisterAffCodeRequired: boolean
   EmailVerificationEnabled: boolean
   RegisterEnabled: boolean
   EmailDomainRestrictionEnabled: boolean
@@ -195,6 +196,12 @@ export type AuthSettings = {
   TurnstileCheckEnabled: boolean
   TurnstileSiteKey: string
   TurnstileSecretKey: string
+  AliyunCaptchaCheckEnabled: boolean
+  AliyunCaptchaRegion: string
+  AliyunCaptchaPrefix: string
+  AliyunCaptchaSceneId: string
+  AliyunCaptchaAccessKeyId: string
+  AliyunCaptchaAccessKeySecret: string
   'passkey.enabled': boolean
   'passkey.rp_display_name': string
   'passkey.rp_id': string
@@ -214,6 +221,15 @@ export type ContentSettings = {
   'console_setting.announcements_enabled': boolean
   'console_setting.faq_enabled': boolean
   'console_setting.uptime_kuma_enabled': boolean
+  'console_setting.setup_guide_enabled': boolean
+  'console_setting.performance_health_enabled': boolean
+  'console_setting.upstream_quota_enabled': boolean
+  'console_setting.upstream_quota_providers': string
+  'console_setting.upstream_quota_model_types': string
+  'console_setting.upstream_quota_display_names': string
+  'console_setting.upstream_quota_base_url'?: string
+  'console_setting.upstream_quota_refresh_seconds'?: number
+  'console_setting.upstream_quota_key_configured'?: boolean
   DataExportEnabled: boolean
   DataExportDefaultTime: string
   DataExportInterval: number
@@ -274,6 +290,7 @@ export type BillingSettings = {
   QuotaForNewUser: number
   QuotaForInviter: number
   QuotaForInvitee: number
+  InviterRechargeRewardPercent: number
   TopUpLink: string
   'quota_setting.enable_free_model_pre_consume': boolean
   'quota_setting.trust_quota_usd': number
@@ -283,6 +300,9 @@ export type BillingSettings = {
   'general_setting.quota_display_type': string
   'general_setting.custom_currency_symbol': string
   'general_setting.custom_currency_exchange_rate': number
+  'general_setting.pricing_conversion_enabled': boolean
+  'general_setting.pricing_currency_symbol': string
+  'general_setting.pricing_currency_rate': number
   DisplayInCurrencyEnabled: boolean
   DisplayTokenStatEnabled: boolean
   ModelPrice: string
@@ -355,6 +375,17 @@ export type BillingSettings = {
   'checkin_setting.enabled': boolean
   'checkin_setting.min_quota': number
   'checkin_setting.max_quota': number
+  'red_packet_setting.enabled': boolean
+  'red_packet_setting.min_amount': number
+  'red_packet_setting.max_amount': number
+  'red_packet_setting.daily_limit': number
+  'red_packet_setting.max_count': number
+  'red_packet_setting.webhook_enabled': boolean
+  'red_packet_setting.webhook_url': string
+  'red_packet_setting.webhook_method': string
+  'red_packet_setting.webhook_token': string
+  'red_packet_setting.webhook_token_configured'?: boolean
+  'red_packet_setting.webhook_body_template': string
 }
 
 export type OperationsSettings = {

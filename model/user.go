@@ -2,10 +2,14 @@ package model
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -77,41 +81,43 @@ func resolveUserSortOptions(sortOptions []UserSortOptions) UserSortOptions {
 // User if you add sensitive fields, don't forget to clean them in setupLogin function.
 // Otherwise, the sensitive information will be saved on local storage in plain text!
 type User struct {
-	Id                   int                        `json:"id"`
-	Username             string                     `json:"username" gorm:"unique;index" validate:"max=20"`
-	Password             string                     `json:"password" gorm:"not null;" validate:"min=8,max=128"`
-	HasPassword          bool                       `json:"-" gorm:"-:all"`
-	OriginalPassword     string                     `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
-	DisplayName          string                     `json:"display_name" gorm:"index" validate:"max=20"`
-	Role                 int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
-	Status               int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
-	Email                string                     `json:"email" gorm:"index" validate:"max=50"`
-	GitHubId             string                     `json:"github_id" gorm:"column:github_id;index"`
-	DiscordId            string                     `json:"discord_id" gorm:"column:discord_id;index"`
-	OidcId               string                     `json:"oidc_id" gorm:"column:oidc_id;index"`
-	WeChatId             string                     `json:"wechat_id" gorm:"column:wechat_id;index"`
-	TelegramId           string                     `json:"telegram_id" gorm:"column:telegram_id;index"`
-	VerificationCode     string                     `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
-	AccessToken          *string                    `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
-	AccessTokenCreatedAt *int64                     `json:"-" gorm:"type:bigint;column:access_token_created_at"`    // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
-	Quota                int                        `json:"quota" gorm:"type:int;default:0"`
-	UsedQuota            int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
-	RequestCount         int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
-	Group                string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
-	AffCode              string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
-	AffCount             int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota             int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota      int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
-	InviterId            int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
-	DeletedAt            gorm.DeletedAt             `gorm:"index"`
-	LinuxDOId            string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
-	Setting              string                     `json:"setting" gorm:"type:text;column:setting"`
-	Remark               string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
-	StripeCustomer       string                     `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
-	CreatedAt            int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at"`
-	LastLoginAt          int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
-	AuthVersion          int64                      `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
-	AdminPermissions     map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
+	Id                       int                        `json:"id"`
+	Username                 string                     `json:"username" gorm:"unique;index" validate:"max=20"`
+	Password                 string                     `json:"password" gorm:"not null;" validate:"min=8,max=128"`
+	HasPassword              bool                       `json:"-" gorm:"-:all"`
+	OriginalPassword         string                     `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
+	DisplayName              string                     `json:"display_name" gorm:"index" validate:"max=20"`
+	Role                     int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
+	Status                   int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
+	Email                    string                     `json:"email" gorm:"index" validate:"max=50"`
+	GitHubId                 string                     `json:"github_id" gorm:"column:github_id;index"`
+	DiscordId                string                     `json:"discord_id" gorm:"column:discord_id;index"`
+	OidcId                   string                     `json:"oidc_id" gorm:"column:oidc_id;index"`
+	WeChatId                 string                     `json:"wechat_id" gorm:"column:wechat_id;index"`
+	TelegramId               string                     `json:"telegram_id" gorm:"column:telegram_id;index"`
+	VerificationCode         string                     `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
+	AccessToken              *string                    `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
+	AccessTokenCreatedAt     *int64                     `json:"-" gorm:"type:bigint;column:access_token_created_at"`    // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
+	Quota                    int                        `json:"quota" gorm:"type:int;default:0"`
+	UsedQuota                int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	RequestCount             int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
+	Group                    string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
+	AffCode                  string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
+	AffCount                 int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
+	AffQuota                 int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota          int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	InviterId                int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	DeletedAt                gorm.DeletedAt             `gorm:"index"`
+	LinuxDOId                string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
+	Setting                  string                     `json:"setting" gorm:"type:text;column:setting"`
+	Avatar                   string                     `json:"avatar" gorm:"type:text;column:avatar"`
+	RedPacketEmailSubscribed bool                       `json:"red_packet_email_subscribed" gorm:"default:false;column:red_packet_email_subscribed;index"`
+	Remark                   string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
+	StripeCustomer           string                     `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
+	CreatedAt                int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at"`
+	LastLoginAt              int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
+	AuthVersion              int64                      `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
+	AdminPermissions         map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
 }
 
 func (user *User) ToBaseUser() *UserBase {
@@ -180,6 +186,127 @@ func (user *User) SetSetting(setting dto.UserSetting) {
 		return
 	}
 	user.Setting = string(settingBytes)
+}
+
+const maxAvatarURLLength = 2048
+const maxAvatarImageBytes = 256 * 1024
+
+var allowedAvatarDataPrefixes = []string{
+	"data:image/png;base64,",
+	"data:image/jpeg;base64,",
+	"data:image/jpg;base64,",
+	"data:image/webp;base64,",
+	"data:image/gif;base64,",
+}
+
+// ValidateUserAvatar normalizes and validates a user avatar value.
+// Empty string clears the custom avatar.
+func ValidateUserAvatar(avatar string) (string, error) {
+	trimmed := strings.TrimSpace(avatar)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "\r\n\t") {
+		return "", common.NewMessage("Avatar must be a valid HTTP(S) URL or PNG/JPEG/WebP/GIF image")
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if len(trimmed) > maxAvatarURLLength {
+			return "", common.NewMessage("Avatar URL is too long")
+		}
+		parsed, err := url.ParseRequestURI(trimmed)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return "", common.NewMessage("Avatar must be a valid HTTP(S) URL or PNG/JPEG/WebP/GIF image")
+		}
+		return trimmed, nil
+	}
+	for _, prefix := range allowedAvatarDataPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			encoded := trimmed[len(prefix):]
+			decoded, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil || len(decoded) == 0 || len(decoded) > maxAvatarImageBytes {
+				return "", common.NewMessage("Avatar image must be a valid PNG, JPEG, WebP, or GIF within 256 KB")
+			}
+			return prefix + encoded, nil
+		}
+	}
+	return "", common.NewMessage("Avatar must be a valid HTTP(S) URL or PNG/JPEG/WebP/GIF image")
+}
+
+const maxDisplayNameLength = 20
+
+// UpdateUserDisplayName normalizes and updates only the user's display name.
+// An empty value falls back to the username so the profile never renders blank.
+func UpdateUserDisplayName(userId int, displayName string) (string, error) {
+	if userId <= 0 {
+		return "", common.NewMessage("ID is empty!")
+	}
+	trimmed := strings.TrimSpace(displayName)
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return "", common.NewMessage("Display name cannot contain line breaks or control characters")
+		}
+	}
+	if utf8.RuneCountInString(trimmed) > maxDisplayNameLength {
+		return "", common.NewMessage("Display name can be at most 20 characters")
+	}
+	if trimmed == "" {
+		var user User
+		if err := DB.Select("username").First(&user, userId).Error; err != nil {
+			return "", err
+		}
+		trimmed = user.Username
+	}
+	if err := DB.Model(&User{}).Where("id = ?", userId).Update("display_name", trimmed).Error; err != nil {
+		return "", err
+	}
+	return trimmed, nil
+}
+
+// UpdateUserAvatar updates only the user's avatar column.
+func UpdateUserAvatar(userId int, avatar string) (string, error) {
+	if userId <= 0 {
+		return "", common.NewMessage("ID is empty!")
+	}
+	normalized, err := ValidateUserAvatar(avatar)
+	if err != nil {
+		return "", err
+	}
+	result := DB.Model(&User{}).Where("id = ?", userId).Update("avatar", normalized)
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected == 0 {
+		var count int64
+		if countErr := DB.Model(&User{}).Where("id = ?", userId).Count(&count).Error; countErr != nil {
+			return "", countErr
+		}
+		if count == 0 {
+			return "", gorm.ErrRecordNotFound
+		}
+	}
+	return normalized, nil
+}
+
+// UpdateUserRedPacketSubscription updates only the user's red packet email notification preference.
+func UpdateUserRedPacketSubscription(userId int, subscribed bool) error {
+	if userId <= 0 {
+		return common.NewMessage("ID is empty!")
+	}
+	result := DB.Model(&User{}).Where("id = ?", userId).Update("red_packet_email_subscribed", subscribed)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		var count int64
+		if countErr := DB.Model(&User{}).Where("id = ?", userId).Count(&count).Error; countErr != nil {
+			return countErr
+		}
+		if count == 0 {
+			return gorm.ErrRecordNotFound
+		}
+	}
+	return nil
 }
 
 func UpdateUserSetting(userId int, setting dto.UserSetting) error {
@@ -532,7 +659,7 @@ func GetSelfUserById(id int) (*User, error) {
 		"id", "username", "display_name", "role", "status", "email",
 		"github_id", "discord_id", "oidc_id", "wechat_id", "telegram_id",
 		"group", "quota", "used_quota", "request_count", "aff_code", "aff_count",
-		"aff_quota", "aff_history", "inviter_id", "linux_do_id", "setting",
+		"aff_quota", "aff_history", "inviter_id", "linux_do_id", "setting", "avatar", "red_packet_email_subscribed",
 		"stripe_customer", "auth_version",
 		"CASE WHEN password <> '' THEN 1 ELSE 0 END AS has_password",
 	}).First(&profile, "id = ?", id).Error
@@ -841,6 +968,8 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 		"aff_quota",
 		"aff_history",
 		"auth_version",
+		"avatar",
+		"red_packet_email_subscribed",
 	).Updates(newUser).Error; err != nil {
 		return err
 	}

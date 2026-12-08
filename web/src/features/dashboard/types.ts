@@ -180,6 +180,40 @@ export interface UptimeGroupResult {
   monitors: UptimeMonitor[]
 }
 
+export interface UpstreamQuotaWindow {
+  key: string
+  label: string
+  model_type?: string
+  window_seconds?: number
+  account_count: number
+  available_count: number
+  remaining_min: number
+  remaining_max: number
+  remaining_average?: number
+  reset_at?: number
+}
+
+export interface UpstreamQuotaProvider {
+  provider: string
+  label: string
+  account_count: number
+  queried_count: number
+  failed_count: number
+  unsupported: boolean
+  stale: boolean
+  windows: UpstreamQuotaWindow[]
+}
+
+export interface UpstreamQuotaSnapshot {
+  enabled: boolean
+  display_names?: Record<string, string>
+  filtered?: boolean
+  updated_at: number
+  stale: boolean
+  error?: string
+  providers: UpstreamQuotaProvider[]
+}
+
 // ============================================================================
 // Dashboard Filter Types
 // ============================================================================
@@ -249,6 +283,90 @@ export interface ProcessedChartData {
 export interface ProcessedUserChartData {
   spec_user_rank: VChartSpec
   spec_user_trend: VChartSpec
+}
+
+// ============================================================================
+// User Token Leaderboard Types
+// ============================================================================
+
+export type UserLeaderboardPeriod = 'day' | 'week' | 'month' | 'all'
+
+export type UserLeaderboardMetric = 'tokens' | 'amount' | 'invite'
+
+export interface UserLeaderboardEntry {
+  rank: number
+  previous_rank?: number
+  rank_delta?: number
+  is_new: boolean
+  display_name: string
+  avatar?: string
+  is_anonymous: boolean
+  is_self: boolean
+  total_tokens: number
+  total_quota: number
+  invite_quota: number
+  invite_count: number
+  request_count: number
+  share: number
+  growth_pct: number
+  top_model?: string
+  top_model_vendor?: string
+  top_model_vendor_icon?: string
+}
+
+export interface UserLeaderboardSelf {
+  rank: number
+  previous_rank?: number
+  rank_delta?: number
+  total_tokens: number
+  total_quota: number
+  invite_quota: number
+  invite_count: number
+  request_count: number
+  share: number
+  beat_percent: number
+  next_rank: number
+  tokens_to_next: number
+  quota_to_next: number
+  invite_to_next: number
+  best_day_value: number
+  best_day_ts: number
+  active_days: number
+  streak_days: number
+  visibility: 'public' | 'anonymous' | 'hidden'
+  is_ranked: boolean
+  top_model?: string
+  display_name: string
+  avatar?: string
+}
+
+export interface UserLeaderboardTrendPoint {
+  ts: string
+  label: string
+  rank: number
+  display_name: string
+  tokens: number
+  quota: number
+}
+
+export interface UserLeaderboardTrendSeries {
+  points: UserLeaderboardTrendPoint[]
+  users: string[]
+  buckets: number
+}
+
+export interface UserLeaderboardData {
+  period: UserLeaderboardPeriod
+  metric: UserLeaderboardMetric
+  updated_at: number
+  data_export_enabled: boolean
+  total_participants: number
+  total_tokens: number
+  total_quota: number
+  total_invite_quota: number
+  entries: UserLeaderboardEntry[]
+  me?: UserLeaderboardSelf
+  trend: UserLeaderboardTrendSeries
 }
 
 // ============================================================================

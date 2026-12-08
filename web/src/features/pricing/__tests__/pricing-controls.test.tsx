@@ -16,10 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { SectionPageLayout } from '@/components/layout'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
+
+import { Pricing } from '..'
+import { ModelCard } from '../components/model-card'
 import { PricingSidebar } from '../components/pricing-sidebar'
 import {
   PricingToolbar,
@@ -60,7 +69,97 @@ function toolbarProps(): PricingToolbarProps {
   }
 }
 
+describe('embedded model square layout', () => {
+  it('provides an independent vertical scroll area inside the console main pane', () => {
+    const { container } = render(
+      <SectionPageLayout>
+        <SectionPageLayout.Title>Model Square</SectionPageLayout.Title>
+        <SectionPageLayout.Content>
+          <Pricing embedded />
+        </SectionPageLayout.Content>
+      </SectionPageLayout>
+    )
+
+    const scrollArea = container.querySelector(
+      '.h-full.min-h-0.overflow-y-auto'
+    )
+    expect(scrollArea).toBeInTheDocument()
+    expect(scrollArea?.parentElement).toHaveClass(
+      'min-h-0',
+      'flex-1',
+      'overflow-auto'
+    )
+  })
+})
+
 describe('pricing controls', () => {
+  it.each([false, true])(
+    'clicking the already-selected price mode %s still notifies the page to stop rotation',
+    async (recharge) => {
+      const props = toolbarProps()
+      render(<PricingToolbar {...props} showRechargePrice={recharge} />)
+      await userEvent.setup().click(
+        screen.getByRole('button', {
+          name: recharge ? 'Recharge' : 'Standard',
+        })
+      )
+      expect(props.onRechargePriceChange).toHaveBeenCalledWith(recharge)
+    }
+  )
+  it('clicking Recharge shows discounted converted card prices and Standard restores the original price', async () => {
+    const previous = useSystemConfigStore.getState().config
+    act(() =>
+      useSystemConfigStore.getState().setConfig({
+        currency: {
+          ...DEFAULT_CURRENCY_CONFIG,
+          quotaDisplayType: 'CUSTOM',
+          customCurrencySymbol: '🍥',
+          customCurrencyExchangeRate: 1,
+        },
+        pricingConversion: { enabled: true, symbol: '¥', rate: 1 },
+      })
+    )
+    function Fixture() {
+      const [recharge, setRecharge] = useState(false)
+      return (
+        <>
+          <PricingToolbar
+            {...toolbarProps()}
+            showRechargePrice={recharge}
+            onRechargePriceChange={setRecharge}
+          />
+          <ModelCard
+            model={{
+              id: 1,
+              model_name: 'discount-model',
+              quota_type: 0,
+              model_ratio: 150,
+              completion_ratio: 1,
+              enable_groups: ['default'],
+              group_ratio: { default: 1 },
+            }}
+            onClick={() => {}}
+            showRechargePrice={recharge}
+            priceRate={1 / 300}
+            usdExchangeRate={1}
+          />
+        </>
+      )
+    }
+    const view = render(<Fixture />)
+    const user = userEvent.setup()
+    try {
+      expect(screen.getAllByText('🍥 300').length).toBeGreaterThan(0)
+      await user.click(screen.getByRole('button', { name: 'Recharge' }))
+      expect(screen.getAllByText('¥ 1').length).toBeGreaterThan(0)
+      expect(screen.queryByText('¥ 300')).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Standard' }))
+      expect(screen.getAllByText('🍥 300').length).toBeGreaterThan(0)
+    } finally {
+      view.unmount()
+      act(() => useSystemConfigStore.getState().setConfig(previous))
+    }
+  })
   it('counts each model once per filter and updates counts when the catalog changes', () => {
     const props = toolbarProps()
     const base: PricingModel = {

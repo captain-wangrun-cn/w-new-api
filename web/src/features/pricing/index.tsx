@@ -32,11 +32,13 @@ import {
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
+import { PricingCurrencyDisplayProvider } from './components/pricing-currency-display-provider'
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
+import { usePricingCurrencyRotation } from './hooks/use-pricing-currency-display'
 import { usePricingData } from './hooks/use-pricing-data'
 
-export function Pricing() {
+export function Pricing(props: { embedded?: boolean } = {}) {
   const { t } = useTranslation()
   const [selectedModelName, setSelectedModelName] = useState<string | null>(
     null
@@ -110,6 +112,19 @@ export function Pricing() {
     clearSearch()
   }, [clearFilters, clearSearch])
 
+  const [priceDisplaySelected, setPriceDisplaySelected] = useState(false)
+  const currencyDisplay = usePricingCurrencyRotation(
+    showRechargePrice,
+    priceDisplaySelected
+  )
+  const handlePriceDisplayChange = useCallback(
+    (recharge: boolean) => {
+      setPriceDisplaySelected(true)
+      setShowRechargePrice(recharge)
+    },
+    [setShowRechargePrice]
+  )
+
   const renderPricingContent = () => {
     if (filteredModels.length === 0) {
       return (
@@ -121,87 +136,108 @@ export function Pricing() {
       )
     }
 
-    if (viewMode === VIEW_MODES.CARD) {
+    const effectiveShowRechargePrice =
+      showRechargePrice || currencyDisplay.converted
+
+    const renderPrices = () => {
+      if (viewMode === VIEW_MODES.CARD) {
+        return (
+          <ModelCardGrid
+            models={filteredModels}
+            onModelClick={handleModelClick}
+            priceRate={priceRate}
+            usdExchangeRate={usdExchangeRate}
+            tokenUnit={tokenUnit}
+            showRechargePrice={effectiveShowRechargePrice}
+            selectedGroup={groupFilter}
+          />
+        )
+      }
+
       return (
-        <ModelCardGrid
+        <PricingTable
           models={filteredModels}
-          onModelClick={handleModelClick}
           priceRate={priceRate}
           usdExchangeRate={usdExchangeRate}
           tokenUnit={tokenUnit}
-          showRechargePrice={showRechargePrice}
+          showRechargePrice={effectiveShowRechargePrice}
           selectedGroup={groupFilter}
+          onModelClick={handleModelClick}
         />
       )
     }
 
     return (
-      <PricingTable
-        models={filteredModels}
-        priceRate={priceRate}
-        usdExchangeRate={usdExchangeRate}
-        tokenUnit={tokenUnit}
-        showRechargePrice={showRechargePrice}
-        selectedGroup={groupFilter}
-        onModelClick={handleModelClick}
-      />
+      <div
+        data-pricing-currency-display={
+          effectiveShowRechargePrice ? 'converted' : 'site'
+        }
+        data-pricing-currency-fading={currencyDisplay.fading ? 'true' : 'false'}
+        className='[&_[data-marketplace-price]]:transition-opacity [&_[data-marketplace-price]]:duration-250 data-[pricing-currency-fading=true]:[&_[data-marketplace-price]]:opacity-0 motion-reduce:[&_[data-marketplace-price]]:transition-none'
+      >
+        {renderPrices()}
+      </div>
     )
   }
 
   if (isLoading) {
+    const loadingContent = (
+      <div className='mx-auto w-full max-w-[1800px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
+        <LoadingSkeleton viewMode={viewMode} />
+      </div>
+    )
+
+    if (props.embedded) {
+      return (
+        <div className='h-full min-h-0 overflow-y-auto'>{loadingContent}</div>
+      )
+    }
+
     return (
-      <PublicLayout showMainContainer={false}>
-        <div className='mx-auto w-full max-w-[1800px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
-          <LoadingSkeleton viewMode={viewMode} />
-        </div>
-      </PublicLayout>
+      <PublicLayout showMainContainer={false}>{loadingContent}</PublicLayout>
     )
   }
 
-  return (
-    <PublicLayout showMainContainer={false}>
-      <div className='relative'>
-        <div
-          aria-hidden
-          className='pointer-events-none absolute inset-x-0 top-0 h-[600px] opacity-20 dark:opacity-[0.10]'
-          style={{
-            background: [
-              'radial-gradient(ellipse 60% 50% at 20% 20%, oklch(0.72 0.18 250 / 80%) 0%, transparent 70%)',
-              'radial-gradient(ellipse 50% 40% at 80% 15%, oklch(0.65 0.15 200 / 60%) 0%, transparent 70%)',
-              'radial-gradient(ellipse 40% 35% at 50% 70%, oklch(0.70 0.12 280 / 40%) 0%, transparent 70%)',
-            ].join(', '),
-            maskImage:
-              'linear-gradient(to bottom, black 40%, transparent 100%)',
-            WebkitMaskImage:
-              'linear-gradient(to bottom, black 40%, transparent 100%)',
-          }}
-        />
-        <PageTransition className='relative mx-auto w-full max-w-[1800px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
-          <header className='mx-auto mb-5 max-w-3xl pt-5 text-center sm:mb-10 sm:pt-10'>
-            <h1 className='text-[clamp(2rem,5.5vw,3.5rem)] leading-[1.15] font-bold tracking-tight'>
-              {t('Model Square')}
-            </h1>
-            <p className='text-muted-foreground/80 mt-3 text-sm sm:mt-4 sm:text-base'>
-              {t('This site currently has {{count}} models enabled', {
-                count: models?.length || 0,
-              })}
-            </p>
-            <p className='text-muted-foreground/60 mx-auto mt-2 max-w-2xl text-xs leading-relaxed sm:text-sm'>
-              {t(
-                'Discover curated AI models, compare pricing and capabilities, and choose the right model for every scenario.'
-              )}
-            </p>
-            <SearchBar
-              value={searchInput}
-              onChange={setSearchInput}
-              onClear={clearSearch}
-              placeholder={t(
-                'Search model name, provider, endpoint, or tag...'
-              )}
-              className='mx-auto mt-4 max-w-2xl sm:mt-6'
-            />
-          </header>
-
+  const pricingContent = (
+    <div className='relative'>
+      <div
+        aria-hidden
+        className='pointer-events-none absolute inset-x-0 top-0 h-[600px] opacity-20 dark:opacity-[0.10]'
+        style={{
+          background: [
+            'radial-gradient(ellipse 60% 50% at 20% 20%, oklch(0.72 0.18 250 / 80%) 0%, transparent 70%)',
+            'radial-gradient(ellipse 50% 40% at 80% 15%, oklch(0.65 0.15 200 / 60%) 0%, transparent 70%)',
+            'radial-gradient(ellipse 40% 35% at 50% 70%, oklch(0.70 0.12 280 / 40%) 0%, transparent 70%)',
+          ].join(', '),
+          maskImage: 'linear-gradient(to bottom, black 40%, transparent 100%)',
+          WebkitMaskImage:
+            'linear-gradient(to bottom, black 40%, transparent 100%)',
+        }}
+      />
+      <PageTransition className='relative mx-auto w-full max-w-[1800px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
+        <header className='mx-auto mb-5 max-w-3xl pt-5 text-center sm:mb-10 sm:pt-10'>
+          <h1 className='text-[clamp(2rem,5.5vw,3.5rem)] leading-[1.15] font-bold tracking-tight'>
+            {t('Model Square')}
+          </h1>
+          <p className='text-muted-foreground/80 mt-3 text-sm sm:mt-4 sm:text-base'>
+            {t('This site currently has {{count}} models enabled', {
+              count: models?.length || 0,
+            })}
+          </p>
+          <p className='text-muted-foreground/60 mx-auto mt-2 max-w-2xl text-xs leading-relaxed sm:text-sm'>
+            {t(
+              'Discover curated AI models, compare pricing and capabilities, and choose the right model for every scenario.'
+            )}
+          </p>
+          <SearchBar
+            value={searchInput}
+            onChange={setSearchInput}
+            onClear={clearSearch}
+            placeholder={t('Search model name, provider, endpoint, or tag...')}
+            className='mx-auto mt-4 max-w-2xl sm:mt-6'
+          />
+        </header>
+        <PricingCurrencyDisplayProvider value={currencyDisplay}>
           <div className='grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]'>
             <PricingSidebar
               quotaTypeFilter={quotaTypeFilter}
@@ -233,7 +269,7 @@ export function Pricing() {
                 tokenUnit={tokenUnit}
                 onTokenUnitChange={setTokenUnit}
                 showRechargePrice={showRechargePrice}
-                onRechargePriceChange={setShowRechargePrice}
+                onRechargePriceChange={handlePriceDisplayChange}
                 viewMode={viewMode}
                 onViewModeChange={setViewMode}
                 quotaTypeFilter={quotaTypeFilter}
@@ -276,14 +312,22 @@ export function Pricing() {
                 >) || {}
               }
               autoGroups={autoGroups || []}
-              priceRate={priceRate ?? 1}
+              priceRate={priceRate}
               usdExchangeRate={usdExchangeRate ?? 1}
               tokenUnit={tokenUnit}
-              showRechargePrice={showRechargePrice}
+              showRechargePrice={showRechargePrice || currencyDisplay.converted}
             />
           )}
-        </PageTransition>
-      </div>
-    </PublicLayout>
+        </PricingCurrencyDisplayProvider>
+      </PageTransition>
+    </div>
   )
+
+  if (props.embedded) {
+    return (
+      <div className='h-full min-h-0 overflow-y-auto'>{pricingContent}</div>
+    )
+  }
+
+  return <PublicLayout showMainContainer={false}>{pricingContent}</PublicLayout>
 }

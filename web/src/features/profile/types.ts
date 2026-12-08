@@ -73,6 +73,8 @@ export interface UserProfile {
   created_time: number
   /** User settings (JSON string) */
   setting?: string
+  /** User avatar URL or image data URI */
+  avatar?: string
   /** WeChat ID (OAuth) */
   wechat_id?: string
   /** GitHub ID (OAuth) */
@@ -133,6 +135,7 @@ export interface UserSettings {
  */
 export interface UpdateUserRequest {
   display_name?: string
+  avatar?: string
   password?: string
   original_password?: string
 }

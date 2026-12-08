@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -63,6 +63,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { FundModelCostEditor } from '@/features/fund-management/components/fund-model-cost-editor'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
 import {
   requireServerSuccess,
@@ -82,12 +83,24 @@ import {
 import type { Model } from '../../types'
 import { ModelConnections } from '../model-connections'
 
-export function ModelMutateDrawer(props: {
+type ModelMutateDrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentRow?: Model | null
   initialSection?: 'metadata' | 'pricing'
-}) {
+}
+
+export function ModelMutateDrawer(props: ModelMutateDrawerProps) {
+  if (!props.open) return null
+  return (
+    <ModelMutateDrawerContent
+      key={`${props.currentRow?.id ?? ''}:${props.currentRow?.model_name ?? ''}:${props.initialSection ?? 'metadata'}`}
+      {...props}
+    />
+  )
+}
+
+function ModelMutateDrawerContent(props: ModelMutateDrawerProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [createdModel, setCreatedModel] = useState<{
@@ -107,6 +120,8 @@ export function ModelMutateDrawer(props: {
   const [pricingVisited, setPricingVisited] = useState(
     props.initialSection === 'pricing'
   )
+  const [costVisited, setCostVisited] = useState(false)
+  const [costDirty, setCostDirty] = useState(false)
   const [pricingDirty, setPricingDirty] = useState(false)
   const [pendingPricingName, setPendingPricingName] = useState<string | null>(
     null
@@ -129,9 +144,9 @@ export function ModelMutateDrawer(props: {
     enabled: props.open,
   })
   const vendors = vendorsQuery.data?.data?.items ?? []
-  const selectedVendor = vendors.find(
-    (vendor) => vendor.id === form.watch('vendor_id')
-  )
+  const metadataName = useWatch({ control: form.control, name: 'model_name' })
+  const vendorId = useWatch({ control: form.control, name: 'vendor_id' })
+  const selectedVendor = vendors.find((vendor) => vendor.id === vendorId)
   const modelQuery = useQuery({
     queryKey: modelsQueryKeys.detail(currentRow?.id ?? 0),
     queryFn: async () => {
@@ -147,26 +162,6 @@ export function ModelMutateDrawer(props: {
   const savedModel = modelQuery.data ?? currentRow
 
   useEffect(() => {
-    if (!props.open) return
-    setSection(props.initialSection ?? 'metadata')
-    setPricingVisited(props.initialSection === 'pricing')
-    setPricingName('')
-    setPricingDirty(false)
-    setPendingPricingName(null)
-    setCloseConfirm(false)
-  }, [
-    props.open,
-    props.initialSection,
-    props.currentRow?.id,
-    props.currentRow?.model_name,
-  ])
-
-  useEffect(() => {
-    if (!props.open) {
-      setCreatedModel(null)
-      loadedKey.current = ''
-      return
-    }
     const key = currentRow?.id
       ? `metadata:${currentRow.id}`
       : `channel:${currentRow?.model_name ?? ''}`
@@ -190,7 +185,10 @@ export function ModelMutateDrawer(props: {
     meta: { errorToast: false },
     onMutate: () => form.clearErrors('root.server'),
     mutationFn: async (values: ModelFormValues) => {
-      if (pricingDirty && values.model_name !== currentRow?.model_name) {
+      if (
+        (pricingDirty || costDirty) &&
+        values.model_name !== currentRow?.model_name
+      ) {
         throw new Error(
           t('Save or discard pricing changes before renaming metadata.')
         )
@@ -221,7 +219,7 @@ export function ModelMutateDrawer(props: {
         queryClient.invalidateQueries({ queryKey: vendorsQueryKeys.all }),
       ])
       toast.success(t('Model metadata saved'))
-      if (!pricingDirty) props.onOpenChange(false)
+      if (!pricingDirty && !costDirty) props.onOpenChange(false)
     },
     onError: (error) => {
       form.setError('root.server', {
@@ -241,7 +239,7 @@ export function ModelMutateDrawer(props: {
   const metadataDirty = form.formState.isDirty
   const close = (open: boolean) => {
     if (!open && isSubmitting) return
-    if (!open && (metadataDirty || pricingDirty)) {
+    if (!open && (metadataDirty || pricingDirty || costDirty)) {
       setCloseConfirm(true)
       return
     }
@@ -268,11 +266,12 @@ export function ModelMutateDrawer(props: {
             value={section}
             onValueChange={(value) => {
               setSection(value)
+              if (value === 'cost') setCostVisited(true)
               if (value === 'pricing') setPricingVisited(true)
             }}
             className='shrink-0 px-4'
           >
-            <TabsList className='grid w-full grid-cols-3 group-data-horizontal/tabs:h-auto'>
+            <TabsList className='grid w-full grid-cols-4 group-data-horizontal/tabs:h-auto'>
               <TabsTrigger
                 value='metadata'
                 className='h-auto min-w-0 whitespace-normal'
@@ -287,6 +286,13 @@ export function ModelMutateDrawer(props: {
                 {t('Pricing')}
               </TabsTrigger>
               <TabsTrigger
+                value='cost'
+                disabled={!hasModelName}
+                className='h-auto min-w-0 whitespace-normal'
+              >
+                {t('Model cost')}
+              </TabsTrigger>
+              <TabsTrigger
                 value='connections'
                 disabled={!hasModelName}
                 className='h-auto min-w-0 whitespace-normal'
@@ -295,6 +301,18 @@ export function ModelMutateDrawer(props: {
               </TabsTrigger>
             </TabsList>
           </Tabs>
+          {props.open && costVisited && savedModel && (
+            <div
+              className={
+                section === 'cost' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'
+              }
+            >
+              <FundModelCostEditor
+                modelName={savedModel.model_name}
+                onDirtyChange={setCostDirty}
+              />
+            </div>
+          )}
           {props.open && section === 'metadata' && (
             <>
               {modelQuery.isError ? (
@@ -334,8 +352,7 @@ export function ModelMutateDrawer(props: {
                             <FormDescription>
                               {t('The unique identifier for this model')}
                               {isEditing &&
-                                form.watch('model_name') !==
-                                  currentRow?.model_name && (
+                                metadataName !== currentRow?.model_name && (
                                   <span className='text-warning mt-1 block'>
                                     {t(
                                       'Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.'
@@ -695,6 +712,7 @@ export function ModelMutateDrawer(props: {
           if (pendingPricingName !== null) {
             setPricingName(pendingPricingName)
             setPendingPricingName(null)
+            setCostDirty(false)
             setPricingDirty(false)
           } else {
             props.onOpenChange(false)

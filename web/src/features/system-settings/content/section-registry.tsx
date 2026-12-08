@@ -24,6 +24,8 @@ import { ChatSettingsSection } from './chat-settings-section'
 import { DashboardSection } from './dashboard-section'
 import { DrawingSettingsSection } from './drawing-settings-section'
 import { FAQSection } from './faq-section'
+import { OverviewSection } from './overview-section'
+import { UpstreamQuotaConnectionSection } from './upstream-quota-connection-section'
 import { UptimeKumaSection } from './uptime-kuma-section'
 
 /**
@@ -50,6 +52,50 @@ const CONTENT_SECTIONS = [
             settings.DataExportDefaultTime
           ),
         }}
+      />
+    ),
+  },
+  {
+    id: 'overview',
+    titleKey: 'Overview display',
+    build: (settings: ContentSettings) => (
+      <OverviewSection
+        defaults={{
+          'console_setting.faq_enabled':
+            settings['console_setting.faq_enabled'],
+          'console_setting.api_info_enabled':
+            settings['console_setting.api_info_enabled'],
+          'console_setting.announcements_enabled':
+            settings['console_setting.announcements_enabled'],
+          'console_setting.uptime_kuma_enabled':
+            settings['console_setting.uptime_kuma_enabled'],
+          'console_setting.setup_guide_enabled':
+            settings['console_setting.setup_guide_enabled'],
+          'console_setting.performance_health_enabled':
+            settings['console_setting.performance_health_enabled'],
+          'console_setting.upstream_quota_enabled':
+            settings['console_setting.upstream_quota_enabled'],
+          'console_setting.upstream_quota_providers':
+            settings['console_setting.upstream_quota_providers'],
+          'console_setting.upstream_quota_model_types':
+            settings['console_setting.upstream_quota_model_types'],
+        }}
+        displayNames={settings['console_setting.upstream_quota_display_names']}
+      />
+    ),
+  },
+  {
+    id: 'upstream-quota',
+    titleKey: 'Upstream quota connection',
+    build: (settings: ContentSettings) => (
+      <UpstreamQuotaConnectionSection
+        baseURL={settings['console_setting.upstream_quota_base_url'] ?? ''}
+        refreshSeconds={
+          settings['console_setting.upstream_quota_refresh_seconds'] ?? 300
+        }
+        keyConfigured={
+          settings['console_setting.upstream_quota_key_configured'] ?? false
+        }
       />
     ),
   },

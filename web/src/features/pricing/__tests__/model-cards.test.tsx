@@ -140,6 +140,23 @@ describe('model cards', () => {
     expect(screen.getByText('$1.5')).toBeVisible()
   })
 
+  it('defaults to the matched conditional price and refreshes when the condition stops matching', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-07T11:59:59Z'))
+    const model = pricingModel({
+      billing_mode: 'tiered_expr',
+      billing_expr:
+        'tier("base", p * 2 + c * 8) * (hour("UTC") < 12 ? 0.5 : 1)',
+    })
+    render(<ModelCard model={model} onClick={vi.fn()} tokenUnit='M' />)
+    expect(screen.getByText('$1')).toBeVisible()
+    expect(screen.getByText('$4')).toBeVisible()
+    expect(screen.queryByText('$2')).not.toBeInTheDocument()
+    act(() => vi.advanceTimersByTime(1000))
+    expect(screen.getByText('$2')).toBeVisible()
+    expect(screen.getByText('$8')).toBeVisible()
+  })
+
   it('copies the complete long model name without opening details', async () => {
     const user = userEvent.setup()
     const onClick = vi.fn()

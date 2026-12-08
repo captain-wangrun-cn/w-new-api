@@ -77,6 +77,7 @@ func newAccessTokenTestRouter() *gin.Engine {
 	router.Use(middleware.RequestId(), middleware.AccessTokenAudit())
 	api := router.Group("/api")
 	api.GET("/verify/methods", middleware.UserAuth(), GetVerificationMethods)
+	api.GET("/upstream/quota", middleware.DisableCache(), middleware.UserAuth(), GetUpstreamQuota)
 	api.POST("/verify", middleware.UserAuth(), UniversalVerify)
 	userRoute := api.Group("/user")
 	selfRoute := userRoute.Group("/", middleware.UserAuth())
@@ -94,6 +95,41 @@ func newAccessTokenTestRouter() *gin.Engine {
 	adminRoute := userRoute.Group("/", middleware.AdminAuth())
 	adminRoute.DELETE("/:id", DeleteUser)
 	return router
+}
+
+func TestUpstreamQuotaRequiresLiveDashboardSession(t *testing.T) {
+	user, legacy := setupAccessTokenAudit(t)
+	t.Setenv("CPA_QUOTA_BASE_URL", "")
+	t.Setenv("CPA_QUOTA_KEY_FILE", "")
+	require.NoError(t, model.DB.Model(user).Update("role", common.RoleCommonUser).Error)
+	identity, browserJWT := createAccessTokenTestSession(t, user.Id, "upstream-quota-session")
+	pat, _ := createScopedAccessToken(t, user.Id, 0, "usage:read")
+	router := newAccessTokenTestRouter()
+
+	for _, tc := range []struct {
+		name       string
+		credential string
+		status     int
+	}{
+		{name: "anonymous cannot read upstream quota", status: http.StatusUnauthorized},
+		{name: "ordinary logged in user can read upstream quota", credential: browserJWT, status: http.StatusOK},
+		{name: "usage PAT does not gain a new route", credential: pat, status: http.StatusForbidden},
+		{name: "legacy PAT cannot read session-only route", credential: legacy, status: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := accessTokenRequest(router, http.MethodGet, "/api/upstream/quota", tc.credential, "", "")
+			assert.Equal(t, tc.status, response.Code)
+			assert.Contains(t, response.Header().Get("Cache-Control"), "no-store")
+			if tc.status == http.StatusOK {
+				assert.Contains(t, response.Body.String(), `"enabled":false`)
+				assert.NotContains(t, response.Body.String(), legacy)
+			}
+		})
+	}
+
+	require.NoError(t, model.DB.Model(&model.UserSession{}).Where("sid = ?", identity.SessionID).Update("expires_at", time.Now().Unix()-1).Error)
+	response := accessTokenRequest(router, http.MethodGet, "/api/upstream/quota", browserJWT, "", "")
+	assert.Equal(t, http.StatusUnauthorized, response.Code)
 }
 
 func accessTokenRequest(router http.Handler, method, path, credential, proof, body string) *httptest.ResponseRecorder {
@@ -991,6 +1027,45 @@ func verifyAuditJSONStorage(t *testing.T) {
 	stored, err = common.Marshal(entries[0].Other)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(expected), string(stored), "repeated startup must retain structured audit metadata")
+}
+
+func TestLotteryRoutesEnforceIdentityRoleAndWalletScopes(t *testing.T) {
+	user, _ := setupAccessTokenAudit(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Lottery{}, &model.LotteryPrize{}, &model.LotteryDraw{}))
+	_, adminJWT := createAccessTokenTestSession(t, user.Id, "lottery-admin-session")
+	ordinary := &model.User{Username: "draw-user", AffCode: "draw-user", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(ordinary).Error)
+	_, userJWT := createAccessTokenTestSession(t, ordinary.Id, "lottery-user-session")
+	readPAT, _ := createScopedAccessToken(t, ordinary.Id, 0, "wallet:read")
+	writePAT, _ := createScopedAccessToken(t, ordinary.Id, 0, "wallet:write")
+	router := gin.New()
+	router.Use(middleware.RequestId(), middleware.AccessTokenAudit())
+	router.GET("/api/user/lotteries", middleware.UserAuth(), GetLotteries)
+	router.POST("/api/user/lotteries/:id/draw", middleware.UserAuth(), DrawLottery)
+	router.POST("/api/lottery", middleware.AdminAuth(), CreateLottery)
+	activity := &model.Lottery{Name: "test draw", StartsAt: time.Now().Unix() - 10, EndsAt: time.Now().Unix() + 600, Enabled: true, Prizes: []model.LotteryPrize{{Name: "Balance", Quota: 50, Quantity: 1, Probability: 10000}}}
+	require.NoError(t, model.CreateLottery(activity, user.Id))
+	for _, tc := range []struct {
+		name, method, path, token string
+		status                    int
+	}{
+		{"anonymous cannot participate", "POST", fmt.Sprintf("/api/user/lotteries/%d/draw", activity.Id), "", 401},
+		{"user cannot create activities", "POST", "/api/lottery", userJWT, 403},
+		{"wallet read cannot draw", "POST", fmt.Sprintf("/api/user/lotteries/%d/draw", activity.Id), readPAT, 403},
+		{"wallet read can list", "GET", "/api/user/lotteries", readPAT, 200},
+		{"wallet write can draw", "POST", fmt.Sprintf("/api/user/lotteries/%d/draw", activity.Id), writePAT, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.status, auditRequest(router, tc.method, tc.path, tc.token).Code)
+		})
+	}
+	var draws []model.LotteryDraw
+	require.NoError(t, model.DB.Find(&draws).Error)
+	require.Len(t, draws, 1)
+	assert.Equal(t, ordinary.Id, draws[0].UserId)
+	response := auditRequest(router, "POST", "/api/lottery", adminJWT)
+	assert.Equal(t, http.StatusOK, response.Code)
+	assert.Contains(t, response.Body.String(), `"success":false`)
 }
 
 func TestAuditOtherDatabaseEncoding(t *testing.T) {

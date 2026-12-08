@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	constant2 "github.com/QuantumNous/new-api/relay/constant"
@@ -169,6 +171,50 @@ func CountRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relayco
 
 	common.SetContextKey(c, constant.ContextKeyPromptTokens, tkm)
 	return tkm, nil
+}
+
+// ValidateChannelInputContext enforces the selected channel's input-only limit.
+// Cache-marked prompt blocks are counted in full, never discounted by cache hits.
+func ValidateChannelInputContext(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	settings, ok := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
+	if !ok || settings.MaxInputTokens <= 0 {
+		return nil
+	}
+	unverifiable := info.Request == nil || info.RelayFormat == types.RelayFormatOpenAIRealtime
+	switch request := info.Request.(type) {
+	case *dto.GeminiChatRequest:
+		unverifiable = unverifiable || request.CachedContent != ""
+	case *dto.OpenAIResponsesRequest:
+		// Server-held history and saved prompts are not included in the request body.
+		unverifiable = unverifiable || request.PreviousResponseID != "" ||
+			(len(request.Conversation) > 0 && string(request.Conversation) != "null") ||
+			(len(request.Prompt) > 0 && string(request.Prompt) != "null")
+	}
+	if unverifiable {
+		return types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgRelayInputContextUnverifiable)), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+
+	const countKey = "channel_input_context_tokens"
+	tokens, counted := c.Get(countKey)
+	if !counted {
+		// Limit enforcement must not enable billing estimation as a side effect.
+		promptTokens, hadPromptTokens := c.Get(string(constant.ContextKeyPromptTokens))
+		inputTokens, err := CountRequestToken(c, info.Request.GetTokenCountMeta(), info)
+		if hadPromptTokens {
+			c.Set(string(constant.ContextKeyPromptTokens), promptTokens)
+		} else {
+			delete(c.Keys, string(constant.ContextKeyPromptTokens))
+		}
+		if err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeCountTokenFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+		tokens = inputTokens
+		c.Set(countKey, tokens)
+	}
+	if tokens.(int) > settings.MaxInputTokens {
+		return types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgRelayInputContextExceeded, map[string]any{"Input": tokens, "Limit": settings.MaxInputTokens})), types.ErrorCodeContextLengthExceeded, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+	return nil
 }
 
 func CountTokenRealtime(info *relaycommon.RelayInfo, request dto.RealtimeEvent, model string) (int, int, error) {

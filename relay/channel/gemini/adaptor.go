@@ -9,7 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	"github.com/QuantumNous/new-api/relay/constant"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -23,7 +23,22 @@ import (
 type Adaptor struct {
 }
 
+func applyCasaGeminiFix(info *relaycommon.RelayInfo, request *dto.GeminiChatRequest) {
+	if info == nil || info.ChannelMeta == nil || !info.ChannelMeta.ChannelSetting.CasaGeminiFix || request == nil {
+		return
+	}
+	if request.ToolConfig == nil {
+		request.ToolConfig = &dto.ToolConfig{}
+	}
+	if request.ToolConfig.FunctionCallingConfig == nil {
+		request.ToolConfig.FunctionCallingConfig = &dto.FunctionCallingConfig{}
+	}
+	streamArguments := true
+	request.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments = &streamArguments
+}
+
 func (a *Adaptor) ConvertGeminiRequest(c *gin.Context, info *relaycommon.RelayInfo, request *dto.GeminiChatRequest) (any, error) {
+	applyCasaGeminiFix(info, request)
 	if err := relayconvert.ApplyGeminiThinkingConfigChecked(request, info); err != nil {
 		return nil, err
 	}
@@ -55,6 +70,7 @@ func (a *Adaptor) ConvertClaudeRequest(c *gin.Context, info *relaycommon.RelayIn
 	if !ok {
 		return nil, fmt.Errorf("expected Gemini generateContent request, got %T", result.Value)
 	}
+	applyCasaGeminiFix(info, geminiRequest)
 	return geminiRequest, nil
 }
 
@@ -154,7 +170,7 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 	action := "generateContent"
 	if info.IsStream {
 		action = "streamGenerateContent?alt=sse"
-		if info.RelayMode == constant.RelayModeGemini {
+		if info.RelayMode == relayconstant.RelayModeGemini {
 			info.DisablePing = true
 		}
 	}
@@ -174,6 +190,9 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 	result, err := service.ConvertRequest(c, info, types.RelayFormatGemini, request)
 	if err != nil {
 		return nil, err
+	}
+	if geminiRequest, ok := result.Value.(*dto.GeminiChatRequest); ok {
+		applyCasaGeminiFix(info, geminiRequest)
 	}
 	return result.Value, nil
 }
@@ -235,6 +254,7 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 	if !ok {
 		return nil, fmt.Errorf("expected Gemini generateContent request, got %T", result.Value)
 	}
+	applyCasaGeminiFix(info, geminiRequest)
 	return geminiRequest, nil
 }
 
@@ -243,14 +263,14 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 }
 
 func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (usage any, err *types.NewAPIError) {
-	if info.RelayMode == constant.RelayModeResponses {
+	if info.RelayMode == relayconstant.RelayModeResponses {
 		if info.IsStream {
 			return GeminiResponsesStreamHandler(c, info, resp)
 		}
 		return GeminiResponsesHandler(c, info, resp)
 	}
 
-	if info.RelayMode == constant.RelayModeGemini {
+	if info.RelayMode == relayconstant.RelayModeGemini {
 		if strings.Contains(info.RequestURLPath, ":embedContent") ||
 			strings.Contains(info.RequestURLPath, ":batchEmbedContents") {
 			return NativeGeminiEmbeddingHandler(c, resp, info)

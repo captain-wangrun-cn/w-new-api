@@ -3,7 +3,9 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -93,7 +95,8 @@ func GetOptions(c *gin.Context) {
 			strings.HasSuffix(k, "Secret") ||
 			strings.HasSuffix(k, "Key") ||
 			strings.HasSuffix(k, "secret") ||
-			strings.HasSuffix(k, "api_key")
+			strings.HasSuffix(k, "api_key") ||
+			k == "red_packet_setting.webhook_token"
 		if isSensitiveKey {
 			continue
 		}
@@ -106,6 +109,17 @@ func GetOptions(c *gin.Context) {
 		}
 	}
 	common.OptionMapRWMutex.Unlock()
+	quotaURL, quotaKey, _ := console_setting.GetUpstreamQuotaConnection()
+	if quotaURL == "" {
+		quotaURL = strings.TrimRight(strings.TrimSpace(os.Getenv("CPA_QUOTA_BASE_URL")), "/")
+		for _, option := range options {
+			if option.Key == "console_setting.upstream_quota_base_url" {
+				option.Value = quotaURL
+			}
+		}
+	}
+	options = append(options, &model.Option{Key: "console_setting.upstream_quota_key_configured", Value: strconv.FormatBool(quotaKey != "")})
+	options = append(options, &model.Option{Key: "red_packet_setting.webhook_token_configured", Value: strconv.FormatBool(operation_setting.GetRedPacketSetting().WebhookToken != "")})
 	// Display the same effective expressions used by pricing and settlement,
 	// including built-in defaults absent from persisted administrator options.
 	for key, values := range map[string]map[string]string{
@@ -197,8 +211,38 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
+	case "general_setting.pricing_currency_rate":
+		rate, parseErr := strconv.ParseFloat(option.Value.(string), 64)
+		if parseErr != nil || math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0.000001 || rate > 1000000 {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Conversion rate must be between 0.000001 and 1000000"))
+			return
+		}
+	case "general_setting.pricing_currency_symbol":
+		symbol := strings.TrimSpace(option.Value.(string))
+		if symbol == "" || len([]rune(symbol)) > 8 || strings.ContainsAny(symbol, "\r\n\t") {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Currency symbol must contain between 1 and 8 characters"))
+			return
+		}
+		option.Value = symbol
+	case "general_setting.pricing_conversion_enabled":
+		if option.Value != "true" && option.Value != "false" {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+			return
+		}
+	}
+	switch option.Key {
 	case "QuotaForInviter", "QuotaForInvitee":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
+			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
+			return
+		}
+	case "InviterRechargeRewardPercent":
+		percent, err := strconv.ParseFloat(strings.TrimSpace(option.Value.(string)), 64)
+		if err != nil || math.IsNaN(percent) || math.IsInf(percent, 0) || percent < 0 || percent > 100 {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+			return
+		}
+		if percent > 0 && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
 			return
 		}
@@ -246,10 +290,40 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	case "TurnstileCheckEnabled":
-		if option.Value == "true" && common.TurnstileSiteKey == "" {
-			common.ApiErrorT(c, "Cannot enable Turnstile verification. Enter the Turnstile settings first.")
+		if option.Value == "true" {
+			if common.TurnstileSiteKey == "" {
+				common.ApiErrorT(c, "Cannot enable Turnstile verification. Enter the Turnstile settings first.")
+				return
+			}
+			if common.AliyunCaptchaCheckEnabled {
+				common.ApiErrorT(c, "Turnstile and Aliyun Captcha cannot be enabled at the same time. Disable {{provider}} first.", map[string]any{"provider": "Aliyun Captcha"})
+				return
+			}
+		}
+	case "AliyunCaptchaCheckEnabled":
+		if option.Value == "true" {
+			if common.AliyunCaptchaPrefix == "" || common.AliyunCaptchaSceneId == "" || common.AliyunCaptchaAccessKeyId == "" || common.AliyunCaptchaAccessKeySecret == "" {
+				common.ApiErrorT(c, "Cannot enable Aliyun Captcha verification. Enter the Aliyun Captcha settings first.")
+				return
+			}
+			if common.TurnstileCheckEnabled {
+				common.ApiErrorT(c, "Turnstile and Aliyun Captcha cannot be enabled at the same time. Disable {{provider}} first.", map[string]any{"provider": "Turnstile"})
+				return
+			}
+		}
+	case "AliyunCaptchaRegion":
+		if option.Value != "cn" && option.Value != "sgp" {
+			common.ApiErrorT(c, "Aliyun Captcha region must be cn or sgp")
 			return
 		}
+	case "AliyunCaptchaPrefix", "AliyunCaptchaSceneId", "AliyunCaptchaAccessKeyId", "AliyunCaptchaAccessKeySecret":
+		// Values are pasted from the Aliyun console; a line break would break the signature or the SDK config.
+		trimmed := strings.TrimSpace(option.Value.(string))
+		if strings.ContainsAny(trimmed, "\r\n") {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		option.Value = trimmed
 	case "TelegramOAuthEnabled":
 		if option.Value == "true" && !system_setting.GetTelegramSettings().IsConfigured() {
 			c.JSON(http.StatusOK, gin.H{
@@ -377,6 +451,35 @@ func UpdateOption(c *gin.Context) {
 				return
 			}
 		}
+	case "console_setting.upstream_quota_base_url", "console_setting.upstream_quota_api_key", "console_setting.upstream_quota_refresh_seconds":
+		normalized, normalizeErr := console_setting.NormalizeUpstreamQuotaConnection(option.Key, option.Value.(string))
+		if normalizeErr != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, normalizeErr)
+			return
+		}
+		option.Value = normalized
+	case "console_setting.upstream_quota_key_configured", "red_packet_setting.webhook_token_configured":
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	case "red_packet_setting.webhook_method":
+		method := strings.ToUpper(strings.TrimSpace(option.Value.(string)))
+		if err := operation_setting.ValidateRedPacketOption(option.Key, method); err != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, err)
+			return
+		}
+		option.Value = method
+	case "red_packet_setting.webhook_url":
+		trimmed := strings.TrimSpace(option.Value.(string))
+		if err := operation_setting.ValidateRedPacketOption(option.Key, trimmed); err != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, err)
+			return
+		}
+		option.Value = trimmed
+	case "red_packet_setting.enabled", "red_packet_setting.min_amount", "red_packet_setting.max_amount", "red_packet_setting.daily_limit", "red_packet_setting.max_count", "red_packet_setting.webhook_enabled", "red_packet_setting.webhook_token", "red_packet_setting.webhook_body_template":
+		if err := operation_setting.ValidateRedPacketOption(option.Key, option.Value.(string)); err != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, err)
+			return
+		}
 	case "console_setting.api_info":
 		err = console_setting.ValidateConsoleSettings(option.Value.(string), "ApiInfo")
 		if err != nil {
@@ -401,6 +504,25 @@ func UpdateOption(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+	case "console_setting.upstream_quota_providers":
+		err = console_setting.ValidateConsoleSettings(option.Value.(string), "UpstreamQuotaProviders")
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	case "console_setting.upstream_quota_model_types":
+		err = console_setting.ValidateConsoleSettings(option.Value.(string), "UpstreamQuotaModelTypes")
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	case "console_setting.upstream_quota_display_names":
+		normalized, normalizeErr := console_setting.NormalizeUpstreamQuotaDisplayNames(option.Value.(string))
+		if normalizeErr != nil {
+			common.ApiError(c, normalizeErr)
+			return
+		}
+		option.Value = normalized
 	}
 	if model.IsPasskeyDomainOption(option.Key) {
 		change, updateErr := model.UpdatePasskeyDomainOptions(map[string]string{option.Key: option.Value.(string)}, false, "")
@@ -413,7 +535,11 @@ func UpdateOption(c *gin.Context) {
 		common.ApiSuccess(c, change)
 		return
 	}
-	err = model.UpdateOption(option.Key, option.Value.(string))
+	if strings.HasPrefix(option.Key, "console_setting.upstream_quota_") {
+		err = model.UpdateOptionsBulk(map[string]string{option.Key: option.Value.(string)})
+	} else {
+		err = model.UpdateOption(option.Key, option.Value.(string))
+	}
 	if err != nil {
 		if errors.Is(err, system_setting.ErrPasskeyRPIDInvalid) {
 			writeSecurityOperationError(c, err)

@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AxiosError, type AxiosAdapter } from 'axios'
+import { AxiosError, CanceledError, type AxiosAdapter } from 'axios'
 import { afterEach, expect, it, vi } from 'vitest'
+
+import { getUpstreamQuota } from '@/features/dashboard/api'
 
 import { api, getNotice } from '../api'
 
@@ -62,6 +64,29 @@ it('a retry after 404 revalidates HTTP caches instead of accepting a stored erro
     expect(directives).toContain('no-cache')
     expect(directives).toContain('no-store')
   }
+})
+
+it('a remounted quota panel does not inherit an aborted request from the previous mount', async () => {
+  const adapter = vi.fn<AxiosAdapter>(async (config) => {
+    if (config.signal?.aborted) throw new CanceledError('aborted', config)
+    return {
+      data: { success: true, data: { enabled: true, providers: [] } },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+    }
+  })
+  api.defaults.adapter = adapter
+  const aborted = new AbortController()
+  aborted.abort()
+  const first = getUpstreamQuota(aborted.signal)
+  const second = getUpstreamQuota(new AbortController().signal)
+  await expect(first).rejects.toBeInstanceOf(CanceledError)
+  await expect(second).resolves.toMatchObject({
+    success: true,
+    data: { enabled: true },
+  })
 })
 
 it('public notices keep their existing ETag revalidation policy', async () => {

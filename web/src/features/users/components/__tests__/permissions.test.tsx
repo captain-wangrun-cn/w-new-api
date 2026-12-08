@@ -101,6 +101,9 @@ function renderPermissions(viewerRole: number, allowed?: boolean) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  client.setQueryData(['dashboard', 'user-leaderboard', 'week'], {
+    entries: [{ display_name: 'Managed admin' }],
+  })
   render(
     <QueryClientProvider client={client}>
       <UsersProvider>
@@ -112,7 +115,7 @@ function renderPermissions(viewerRole: number, allowed?: boolean) {
       </UsersProvider>
     </QueryClientProvider>
   )
-  return get
+  return { get, client }
 }
 
 afterEach(() => {
@@ -174,7 +177,7 @@ it('root saving an administrator without changing permissions or password does n
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
-  const get = renderPermissions(100, true)
+  const { get, client } = renderPermissions(100, true)
   const displayName = await screen.findByDisplayValue('Managed admin')
   await userEvent.clear(displayName)
   await userEvent.type(displayName, 'Renamed admin')
@@ -187,6 +190,10 @@ it('root saving an administrator without changing permissions or password does n
     )
   )
   expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
+  expect(
+    client.getQueryState(['dashboard', 'user-leaderboard', 'week'])
+      ?.isInvalidated
+  ).toBe(true)
   expect(get).not.toHaveBeenCalledWith('/api/verify/methods', expect.anything())
 })
 

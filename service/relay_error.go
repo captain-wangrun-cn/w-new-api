@@ -1,6 +1,8 @@
 package service
 
 import (
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -8,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
@@ -21,6 +24,24 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if err == nil {
 		return PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}
 	}
+	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+		return PolicyDecision{Action: "stop", Reason: "request_cancelled", Source: "system"}
+	}
+	if types.IsSkipRetryError(err) {
+		return PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}
+	}
+	if c != nil && c.Writer != nil && c.Writer.Written() &&
+		(c.Request == nil || !strings.EqualFold(c.Request.Header.Get("Upgrade"), "websocket")) {
+		return PolicyDecision{Action: "stop", Reason: "response_already_started", Source: "system"}
+	}
+	// Keyword matches retain their channel-level retry policy, but never
+	// override cancellation, non-retryable errors, or an active response.
+	if err.StatusCode == http.StatusTooManyRequests && WasErrorRewrittenByChannelKeywords(c) {
+		if retryTimes <= 0 {
+			return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}
+		}
+		return PolicyDecision{Action: "retry", Reason: "retryable_keyword_matched", Source: "channel_setting"}
+	}
 	if ShouldSkipRetryAfterChannelAffinityFailure(c) {
 		source := RequestPolicy(c).SessionModeSource
 		if source == "" {
@@ -33,9 +54,6 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	}
 	if types.IsChannelError(err) {
 		return PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}
-	}
-	if types.IsSkipRetryError(err) {
-		return PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}
 	}
 	if retryTimes <= 0 {
 		return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}
@@ -58,6 +76,61 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 
 func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {
 	return DecideRelayRetry(c, openaiErr, retryTimes).Action == "retry"
+}
+
+const ginKeyKeywordRewritten = "relay_keyword_rewritten_429"
+
+// RewriteRetryableErrorByChannel rewrites an upstream error's status code to
+// 429 when the error message matches one of the current channel's configured
+// keywords (comma-separated, case-insensitive). Used when an upstream gateway
+// masks 429 rate limits as other status codes so that retry logic kicks in.
+func RewriteRetryableErrorByChannel(c *gin.Context, err *types.NewAPIError) *types.NewAPIError {
+	if c == nil {
+		return err
+	}
+	c.Set(ginKeyKeywordRewritten, false)
+	if err == nil || types.IsSkipRetryError(err) ||
+		(c.Request != nil && c.Request.Context().Err() != nil) ||
+		(c.Writer != nil && c.Writer.Written()) ||
+		(err.StatusCode >= 200 && err.StatusCode < 300) {
+		return err
+	}
+	settings, _ := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
+	keywords := settings.RetryableErrorKeywords
+	if keywords == "" {
+		return err
+	}
+	msg := strings.ToLower(err.Error())
+	for kw := range strings.SplitSeq(keywords, ",") {
+		kw = strings.TrimSpace(strings.ToLower(kw))
+		if kw != "" && strings.Contains(msg, kw) {
+			rewritten := *err
+			rewritten.StatusCode = http.StatusTooManyRequests
+			c.Set(ginKeyKeywordRewritten, true)
+			return &rewritten
+		}
+	}
+	return err
+}
+
+// RelayRetryLimit selects the current failed channel's keyword retry budget.
+// Non-matching failures always fall back to the global limit for this request.
+func RelayRetryLimit(c *gin.Context, globalLimit int) int {
+	if WasErrorRewrittenByChannelKeywords(c) {
+		settings, _ := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
+		if settings.RetryableErrorMaxRetries > 0 {
+			return min(settings.RetryableErrorMaxRetries, 100)
+		}
+	}
+	return globalLimit
+}
+
+func WasErrorRewrittenByChannelKeywords(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	v, ok := c.Get(ginKeyKeywordRewritten)
+	return ok && v == true
 }
 
 func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {

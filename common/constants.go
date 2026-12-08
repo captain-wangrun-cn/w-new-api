@@ -73,7 +73,9 @@ var LinuxDOOAuthEnabled = false
 var WeChatAuthEnabled = false
 var TelegramOAuthEnabled = false
 var TurnstileCheckEnabled = false
+var AliyunCaptchaCheckEnabled = false
 var RegisterEnabled = true
+var RegisterAffCodeRequired = false
 
 var EmailDomainRestrictionEnabled = false // 是否启用邮箱域名限制
 var EmailAliasRestrictionEnabled = false  // 是否启用邮箱别名限制
@@ -124,12 +126,23 @@ var WeChatAccountQRCodeImageURL = ""
 var TurnstileSiteKey = ""
 var TurnstileSecretKey = ""
 
+// Aliyun Captcha 2.0. Region selects the verification endpoint and must match
+// the region of the instance prefix; the AccessKey calls VerifyIntelligentCaptcha.
+var AliyunCaptchaRegion = "cn"
+var AliyunCaptchaPrefix = ""
+var AliyunCaptchaSceneId = ""
+var AliyunCaptchaAccessKeyId = ""
+var AliyunCaptchaAccessKeySecret = ""
+
 var TelegramBotToken = ""
 var TelegramBotName = ""
 
 var QuotaForNewUser = 0
 var QuotaForInviter = 0
 var QuotaForInvitee = 0
+
+// Paid top-ups reward the inviter with this percentage of credited quota; zero disables it.
+var InviterRechargeRewardPercent = 0.0
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false

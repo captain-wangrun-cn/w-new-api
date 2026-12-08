@@ -263,6 +263,8 @@ export const channelFormSchema = z
     // Channel extra settings (stored in setting JSON, not sent directly)
     force_format: z.boolean().optional(),
     thinking_to_content: z.boolean().optional(),
+    casa_gemini_fix: z.boolean().optional(),
+    sanitize_tool_schema: z.boolean().optional(),
     proxy: z
       .string()
       .optional()
@@ -270,6 +272,20 @@ export const channelFormSchema = z
     http_protocol: z.enum(['auto', 'http1']).optional(),
     http2_connection_shards: z.number().int().optional(),
     tls_insecure_skip_verify: z.boolean().optional(),
+    retryable_error_keywords: z.string().optional(),
+    retryable_error_max_retries: z
+      .number()
+      .int('Keyword maximum retries must be an integer between 0 and 100')
+      .min(0, 'Keyword maximum retries must be an integer between 0 and 100')
+      .max(100, 'Keyword maximum retries must be an integer between 0 and 100')
+      .optional(),
+    request_timeout_seconds: z.number().int().min(0).optional(),
+    max_input_tokens: z
+      .number()
+      .int(ERROR_MESSAGES.INVALID_MAX_INPUT_TOKENS)
+      .min(0, ERROR_MESSAGES.INVALID_MAX_INPUT_TOKENS)
+      .max(2147483647, ERROR_MESSAGES.INVALID_MAX_INPUT_TOKENS)
+      .optional(),
     pass_through_body_enabled: z.boolean().optional(),
     responses_websocket_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
@@ -460,10 +476,16 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   // Channel extra settings
   force_format: false,
   thinking_to_content: false,
+  casa_gemini_fix: false,
+  sanitize_tool_schema: false,
   proxy: '',
   http_protocol: HTTP_PROTOCOL_AUTO,
   http2_connection_shards: 1,
   tls_insecure_skip_verify: false,
+  retryable_error_keywords: '',
+  retryable_error_max_retries: 0,
+  request_timeout_seconds: 0,
+  max_input_tokens: 0,
   pass_through_body_enabled: false,
   responses_websocket_enabled: false,
   system_prompt: '',
@@ -507,10 +529,16 @@ export function transformChannelToFormDefaults(
     task_extend_plugin_keys: [] as string[],
     force_format: false,
     thinking_to_content: false,
+    casa_gemini_fix: false,
+    sanitize_tool_schema: false,
     proxy: '',
     http_protocol: HTTP_PROTOCOL_AUTO as 'auto' | 'http1',
     http2_connection_shards: 1,
     tls_insecure_skip_verify: false,
+    retryable_error_keywords: '',
+    retryable_error_max_retries: 0,
+    request_timeout_seconds: 0,
+    max_input_tokens: 0,
     pass_through_body_enabled: false,
     responses_websocket_enabled: false,
     system_prompt: '',
@@ -529,10 +557,27 @@ export function transformChannelToFormDefaults(
         task_extend_plugin_keys: readTaskExtendPluginKeys(channel.type, parsed),
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
+        casa_gemini_fix: parsed.casa_gemini_fix || false,
+        sanitize_tool_schema: parsed.sanitize_tool_schema === true,
         proxy: parsed.proxy || '',
         http_protocol: protocol,
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
         tls_insecure_skip_verify: parsed.tls_insecure_skip_verify === true,
+        retryable_error_keywords: parsed.retryable_error_keywords || '',
+        retryable_error_max_retries:
+          typeof parsed.retryable_error_max_retries === 'number'
+            ? parsed.retryable_error_max_retries
+            : 0,
+        request_timeout_seconds:
+          typeof parsed.request_timeout_seconds === 'number'
+            ? parsed.request_timeout_seconds
+            : 0,
+        max_input_tokens:
+          typeof parsed.max_input_tokens === 'number' &&
+          Number.isInteger(parsed.max_input_tokens) &&
+          parsed.max_input_tokens >= 0
+            ? parsed.max_input_tokens
+            : 0,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         responses_websocket_enabled:
           parsed.responses_websocket_enabled === true,
@@ -669,6 +714,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
         : undefined,
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,
+    casa_gemini_fix: formData.casa_gemini_fix === true,
+    sanitize_tool_schema:
+      formData.sanitize_tool_schema === true ? true : undefined,
     proxy: formData.proxy?.trim() || '',
     pass_through_body_enabled:
       formData.type !== CHANNEL_TYPE_ADVANCED_CUSTOM &&
@@ -694,6 +742,33 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   }
   if (formData.tls_insecure_skip_verify === true) {
     settingObj.tls_insecure_skip_verify = true
+  }
+
+  const keywords = (formData.retryable_error_keywords || '').trim()
+  if (keywords) {
+    settingObj.retryable_error_keywords = keywords
+  }
+  const maxRetries = formData.retryable_error_max_retries
+  if (
+    keywords &&
+    typeof maxRetries === 'number' &&
+    Number.isFinite(maxRetries) &&
+    maxRetries > 0
+  ) {
+    settingObj.retryable_error_max_retries = maxRetries
+  }
+  if (
+    typeof formData.request_timeout_seconds === 'number' &&
+    formData.request_timeout_seconds > 0
+  ) {
+    settingObj.request_timeout_seconds = formData.request_timeout_seconds
+  }
+  if (
+    typeof formData.max_input_tokens === 'number' &&
+    Number.isInteger(formData.max_input_tokens) &&
+    formData.max_input_tokens > 0
+  ) {
+    settingObj.max_input_tokens = formData.max_input_tokens
   }
 
   return JSON.stringify(settingObj)

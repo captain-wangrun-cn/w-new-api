@@ -35,28 +35,74 @@ const STATUS_RELATED_KEYS = new Set([
   'log_setting.user_export_enabled',
   'log_setting.max_range_days',
   'QuotaPerUnit',
+  'RegisterAffCodeRequired',
+  'Price',
   'USDExchangeRate',
   'DisplayInCurrencyEnabled',
   'DisplayTokenStatEnabled',
   'general_setting.quota_display_type',
   'general_setting.custom_currency_symbol',
   'general_setting.custom_currency_exchange_rate',
+  'general_setting.pricing_conversion_enabled',
+  'general_setting.pricing_currency_symbol',
+  'general_setting.pricing_currency_rate',
   'oidc.display_name',
   'ServerAddress',
   'passkey.enabled',
   'passkey.rp_id',
   'passkey.legacy_rp_ids',
   'passkey.origins',
+  // The login pages read the captcha provider and its client settings from the status endpoint.
+  'AliyunCaptchaCheckEnabled',
+  'AliyunCaptchaRegion',
+  'AliyunCaptchaPrefix',
+  'AliyunCaptchaSceneId',
   'QuotaRemindEnabled',
   'QuotaRemindThreshold',
+  'red_packet_setting.enabled',
+  // Overview panel visibility switches are read from the status endpoint.
+  'console_setting.faq_enabled',
+  'console_setting.api_info_enabled',
+  'console_setting.announcements_enabled',
+  'console_setting.uptime_kuma_enabled',
+  'console_setting.setup_guide_enabled',
+  'console_setting.performance_health_enabled',
+  'console_setting.upstream_quota_enabled',
+  'console_setting.upstream_quota_base_url',
+  'console_setting.upstream_quota_api_key',
+  'console_setting.upstream_quota_refresh_seconds',
+  'console_setting.upstream_quota_display_names',
+  'api_info_enabled',
+  'uptime_kuma_enabled',
+  'announcements_enabled',
+  'faq_enabled',
+])
+
+// Configuration keys consumed by the dashboard upstream quota panel.
+const UPSTREAM_QUOTA_KEYS = new Set([
+  'console_setting.upstream_quota_enabled',
+  'console_setting.upstream_quota_display_names',
+  'console_setting.upstream_quota_providers',
+  'console_setting.upstream_quota_base_url',
+  'console_setting.upstream_quota_api_key',
+  'console_setting.upstream_quota_refresh_seconds',
+  'console_setting.upstream_quota_model_types',
 ])
 
 export function useUpdateOption() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async (request: UpdateOptionRequest) =>
-      requireServerSuccess(await updateSystemOption(request)),
+    mutationFn: async (request: UpdateOptionRequest) => {
+      try {
+        return requireServerSuccess(await updateSystemOption(request))
+      } finally {
+        if (request.key === 'console_setting.upstream_quota_api_key') {
+          // Mutation variables outlive the form; do not cache a usable secret.
+          request.value = ''
+        }
+      }
+    },
     onSuccess: (data, variables) => {
       if (data.success) {
         // Always refresh system-options
@@ -70,6 +116,15 @@ export function useUpdateOption() {
           } catch {
             /* empty */
           }
+        }
+
+        // The upstream quota panel caches its snapshot for 30 seconds;
+        // refresh it after filter or toggle changes so the overview
+        // reflects the new selection instead of the stale cache.
+        if (UPSTREAM_QUOTA_KEYS.has(variables.key)) {
+          queryClient.invalidateQueries({
+            queryKey: ['dashboard', 'upstream-quota'],
+          })
         }
 
         toast.success(i18next.t('Setting updated successfully'))

@@ -33,6 +33,7 @@ const AUTH_SECTIONS = [
         defaultValues={{
           PasswordLoginEnabled: settings.PasswordLoginEnabled,
           PasswordRegisterEnabled: settings.PasswordRegisterEnabled,
+          RegisterAffCodeRequired: settings.RegisterAffCodeRequired,
           EmailVerificationEnabled: settings.EmailVerificationEnabled,
           RegisterEnabled: settings.RegisterEnabled,
           EmailDomainRestrictionEnabled: settings.EmailDomainRestrictionEnabled,
@@ -111,6 +112,12 @@ const AUTH_SECTIONS = [
           TurnstileCheckEnabled: settings.TurnstileCheckEnabled,
           TurnstileSiteKey: settings.TurnstileSiteKey,
           TurnstileSecretKey: settings.TurnstileSecretKey,
+          AliyunCaptchaCheckEnabled: settings.AliyunCaptchaCheckEnabled,
+          AliyunCaptchaRegion: settings.AliyunCaptchaRegion as 'cn' | 'sgp',
+          AliyunCaptchaPrefix: settings.AliyunCaptchaPrefix,
+          AliyunCaptchaSceneId: settings.AliyunCaptchaSceneId,
+          AliyunCaptchaAccessKeyId: settings.AliyunCaptchaAccessKeyId,
+          AliyunCaptchaAccessKeySecret: settings.AliyunCaptchaAccessKeySecret,
         }}
       />
     ),

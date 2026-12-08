@@ -50,6 +50,9 @@ export function CachedPriceCell(props: {
 
   const model = props.model
   const currency = useSystemConfigStore((state) => state.config.currency)
+  const conversion = useSystemConfigStore(
+    (state) => state.config.pricingConversion
+  )
   const billingTime = useBillingTime(model.billing_expr)
   const dynamicSummary = useMemo(
     () =>
@@ -72,6 +75,7 @@ export function CachedPriceCell(props: {
       selectedGroup,
       billingTime,
       currency,
+      conversion,
     ]
   )
 
@@ -93,7 +97,7 @@ export function CachedPriceCell(props: {
     }
 
     return (
-      <div className='max-w-full min-w-0'>
+      <div data-marketplace-price className='max-w-full min-w-0'>
         {cacheEntries.map((entry) => (
           <div
             key={entry.field}
@@ -141,7 +145,7 @@ export function CachedPriceCell(props: {
   )
 
   return (
-    <div className='max-w-full min-w-0'>
+    <div data-marketplace-price className='max-w-full min-w-0'>
       <span className='font-mono text-sm tabular-nums'>{cachedPrice}</span>
       <div className='text-muted-foreground/50 text-[10px]'>
         / {tokenUnitLabel}

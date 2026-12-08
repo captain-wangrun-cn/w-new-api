@@ -16,11 +16,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import {
+  type CurrencyFormatOptions,
+  formatBillingCurrencyFromUSD,
+  formatConvertedBillingCurrencyFromUSD,
+  getPricingConversionConfig,
+} from '@/lib/currency'
 
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
 import { getConfiguredGroupRatio, getDisplayGroupRatio } from './model-helpers'
+
+/** Format an unchanged model price using the marketplace display conversion. */
+function formatConvertedPrice(
+  priceInUSD: number,
+  options: CurrencyFormatOptions
+): string {
+  return formatConvertedBillingCurrencyFromUSD(priceInUSD, options)
+}
 
 // ----------------------------------------------------------------------------
 // Price Calculation Utilities
@@ -158,6 +171,7 @@ export function formatPrice(
   const displayGroupRatio = getDisplayGroupRatio(model, selectedGroup)
 
   let priceInUSD = calculateTokenPrice(model, type, displayGroupRatio)
+
   priceInUSD = applyRechargeRate(
     priceInUSD,
     showWithRecharge,
@@ -165,13 +179,20 @@ export function formatPrice(
     usdExchangeRate
   )
 
-  const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
-  return formatBillingCurrencyFromUSD(price, {
+  const precisionOptions = {
     showSymbol: showCurrencySymbol,
     digitsLarge: 4,
     digitsSmall: 6,
     abbreviate: false,
-  })
+  }
+
+  if (showWithRecharge && getPricingConversionConfig().enabled) {
+    const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
+    return formatConvertedPrice(price, precisionOptions)
+  }
+
+  const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
+  return formatBillingCurrencyFromUSD(price, precisionOptions)
 }
 
 /**
@@ -200,6 +221,15 @@ export function formatGroupPrice(
     priceRate,
     usdExchangeRate
   )
+
+  if (showWithRecharge && getPricingConversionConfig().enabled) {
+    const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
+    return formatConvertedPrice(price, {
+      digitsLarge: 4,
+      digitsSmall: 6,
+      abbreviate: false,
+    })
+  }
 
   const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
   return formatBillingCurrencyFromUSD(price, {
@@ -234,6 +264,14 @@ export function formatFixedPrice(
     usdExchangeRate
   )
 
+  if (showWithRecharge && getPricingConversionConfig().enabled) {
+    return formatConvertedPrice(priceInUSD, {
+      digitsLarge: 4,
+      digitsSmall: 4,
+      abbreviate: false,
+    })
+  }
+
   return formatBillingCurrencyFromUSD(priceInUSD, {
     digitsLarge: 4,
     digitsSmall: 4,
@@ -266,6 +304,15 @@ export function formatRequestPrice(
     priceRate,
     usdExchangeRate
   )
+
+  if (showWithRecharge && getPricingConversionConfig().enabled) {
+    return formatConvertedPrice(priceInUSD, {
+      showSymbol: showCurrencySymbol,
+      digitsLarge: 4,
+      digitsSmall: 4,
+      abbreviate: false,
+    })
+  }
 
   return formatBillingCurrencyFromUSD(priceInUSD, {
     showSymbol: showCurrencySymbol,

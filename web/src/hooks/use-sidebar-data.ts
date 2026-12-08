@@ -21,9 +21,11 @@ import {
   Box,
   ClipboardList,
   CreditCard,
+  Compass,
   FileText,
   FlaskConical,
   Key,
+  Landmark,
   LayoutDashboard,
   ListTodo,
   MessageSquare,
@@ -73,6 +75,11 @@ export function useSidebarData(): SidebarData {
         id: 'general',
         title: t('General'),
         items: [
+          {
+            title: t('Model Square'),
+            url: '/model-square',
+            icon: Compass,
+          },
           {
             title: t('Overview'),
             url: '/dashboard/overview',
@@ -156,6 +163,12 @@ export function useSidebarData(): SidebarData {
             title: t('Subscriptions'),
             url: '/subscriptions',
             icon: CreditCard,
+          },
+          {
+            title: t('Fund Management'),
+            url: '/fund-management',
+            icon: Landmark,
+            requiredRole: ROLE.SUPER_ADMIN,
           },
           {
             title: t('System Info'),

@@ -231,6 +231,12 @@ func Register(c *gin.Context) {
 	}
 	user.Username = strings.TrimSpace(user.Username)
 	user.Email = model.NormalizeEmail(user.Email)
+	user.AffCode = strings.TrimSpace(user.AffCode)
+	inviterId, _ := model.GetUserIdByAffCode(user.AffCode)
+	if common.RegisterAffCodeRequired && inviterId == 0 {
+		common.ApiErrorT(c, "A valid invitation code is required to register")
+		return
+	}
 	if user.Username == "" {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -271,8 +277,6 @@ func Register(c *gin.Context) {
 		common.ApiErrorT(c, "Username already exists or has been deleted")
 		return
 	}
-	affCode := user.AffCode // this code is the inviter's code, not the user's own code
-	inviterId, _ := model.GetUserIdByAffCode(affCode)
 	cleanUser := model.User{
 		Username:    user.Username,
 		Password:    user.Password,
@@ -496,32 +500,34 @@ func buildSelfUserData(user *model.User) map[string]any {
 	permissions := calculateUserPermissions(user.Role)
 	permissions["admin_permissions"] = authz.Capabilities(user.Id, user.Role)
 	return map[string]any{
-		"id":                user.Id,
-		"username":          user.Username,
-		"display_name":      user.DisplayName,
-		"has_password":      user.HasPassword,
-		"role":              user.Role,
-		"status":            user.Status,
-		"email":             user.Email,
-		"github_id":         user.GitHubId,
-		"discord_id":        user.DiscordId,
-		"oidc_id":           user.OidcId,
-		"wechat_id":         user.WeChatId,
-		"telegram_id":       user.TelegramId,
-		"group":             user.Group,
-		"quota":             user.Quota,
-		"used_quota":        user.UsedQuota,
-		"request_count":     user.RequestCount,
-		"aff_code":          user.AffCode,
-		"aff_count":         user.AffCount,
-		"aff_quota":         user.AffQuota,
-		"aff_history_quota": user.AffHistoryQuota,
-		"inviter_id":        user.InviterId,
-		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
-		"stripe_customer":   user.StripeCustomer,
-		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"permissions":       permissions,
+		"id":                          user.Id,
+		"username":                    user.Username,
+		"display_name":                user.DisplayName,
+		"has_password":                user.HasPassword,
+		"role":                        user.Role,
+		"status":                      user.Status,
+		"email":                       user.Email,
+		"github_id":                   user.GitHubId,
+		"discord_id":                  user.DiscordId,
+		"oidc_id":                     user.OidcId,
+		"wechat_id":                   user.WeChatId,
+		"telegram_id":                 user.TelegramId,
+		"group":                       user.Group,
+		"quota":                       user.Quota,
+		"used_quota":                  user.UsedQuota,
+		"request_count":               user.RequestCount,
+		"aff_code":                    user.AffCode,
+		"aff_count":                   user.AffCount,
+		"aff_quota":                   user.AffQuota,
+		"aff_history_quota":           user.AffHistoryQuota,
+		"inviter_id":                  user.InviterId,
+		"linux_do_id":                 user.LinuxDOId,
+		"setting":                     user.Setting,
+		"avatar":                      user.Avatar,
+		"red_packet_email_subscribed": user.RedPacketEmailSubscribed,
+		"stripe_customer":             user.StripeCustomer,
+		"sidebar_modules":             userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"permissions":                 permissions,
 	}
 }
 
@@ -625,7 +631,8 @@ func GetUserModels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	groups := service.GetUserUsableGroups(user.Group)
+	role := c.GetInt("role")
+	groups := service.GetUserUsableGroups(user.Group, role)
 	group := c.Query("group")
 	var groupsToQuery []string
 	switch {
@@ -635,7 +642,7 @@ func GetUserModels(c *gin.Context) {
 		}
 	case group == "auto":
 		if _, ok := groups[group]; ok {
-			groupsToQuery = service.GetUserAutoGroup(user.Group)
+			groupsToQuery = service.GetUserAutoGroup(user.Group, role)
 		}
 	default:
 		if _, ok := groups[group]; ok {
@@ -724,6 +731,7 @@ func UpdateUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateUserLeaderboardCache()
 	recordManageAuditFor(c, updatedUser.Id, "user.update", auditParams)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -819,6 +827,40 @@ func UpdateSelf(c *gin.Context) {
 		}
 
 		common.ApiSuccessT(c, "Update successful", nil)
+		return
+	}
+
+	// 检查是否是昵称更新请求
+	if displayNameVal, displayNameExists := requestData["display_name"]; displayNameExists && !passwordRequested {
+		displayNameStr, ok := displayNameVal.(string)
+		if !ok {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		normalized, err := model.UpdateUserDisplayName(c.GetInt("id"), displayNameStr)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		service.InvalidateUserLeaderboardCache()
+		common.ApiSuccessT(c, "Update successful", gin.H{"display_name": normalized})
+		return
+	}
+
+	// 检查是否是头像更新请求
+	if avatarVal, avatarExists := requestData["avatar"]; avatarExists && !passwordRequested {
+		avatarStr, ok := avatarVal.(string)
+		if !ok {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		normalized, err := model.UpdateUserAvatar(c.GetInt("id"), avatarStr)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		service.InvalidateUserLeaderboardCache()
+		common.ApiSuccessT(c, "Update successful", gin.H{"avatar": normalized})
 		return
 	}
 
@@ -920,6 +962,7 @@ func UpdateSelf(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateUserLeaderboardCache()
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
 	return
@@ -950,6 +993,7 @@ func DeleteUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateUserLeaderboardCache()
 	recordManageAuditFor(c, originUser.Id, "user.delete", map[string]any{
 		"username":              originUser.Username,
 		"id":                    originUser.Id,
@@ -987,6 +1031,7 @@ func DeleteSelf(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
+	service.InvalidateUserLeaderboardCache()
 	succeeded = true
 	service.ClearRefreshCookie(c)
 	c.JSON(http.StatusOK, gin.H{
@@ -1143,6 +1188,7 @@ func ManageUser(c *gin.Context) {
 		if err := model.InvalidateUserTokensCache(user.Id); err != nil {
 			common.SysLog(common.LogText("failed to invalidate tokens cache for user %d: %s", user.Id, err.Error()))
 		}
+		service.InvalidateUserLeaderboardCache()
 		recordManageAuditFor(c, user.Id, "user.manage", map[string]any{
 			"action":                req.Action,
 			"username":              user.Username,
@@ -1219,6 +1265,7 @@ func ManageUser(c *gin.Context) {
 	if err := model.InvalidateUserTokensCache(user.Id); err != nil {
 		common.SysLog(common.LogText("failed to invalidate tokens cache for user %d: %s", user.Id, err.Error()))
 	}
+	service.InvalidateUserLeaderboardCache()
 	recordManageAuditFor(c, user.Id, "user.manage", map[string]any{
 		"action":              req.Action,
 		"username":            user.Username,
@@ -1330,6 +1377,7 @@ type UpdateUserSettingRequest struct {
 	ChannelNotifyEnabled             *bool   `json:"channel_notify_enabled,omitempty"`
 	AcceptUnsetModelRatioModel       bool    `json:"accept_unset_model_ratio_model"`
 	RecordIpLog                      bool    `json:"record_ip_log"`
+	LeaderboardVisibility            *string `json:"leaderboard_visibility,omitempty"`
 }
 
 func UpdateUserSetting(c *gin.Context) {
@@ -1342,6 +1390,11 @@ func UpdateUserSetting(c *gin.Context) {
 	// 验证预警类型
 	if req.QuotaWarningType != dto.NotifyTypeEmail && req.QuotaWarningType != dto.NotifyTypeWebhook && req.QuotaWarningType != dto.NotifyTypeBark && req.QuotaWarningType != dto.NotifyTypeGotify {
 		common.ApiErrorT(c, "Invalid warning type")
+		return
+	}
+
+	if req.LeaderboardVisibility != nil {
+		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
 

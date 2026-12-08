@@ -17,15 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
+
 import { describe, test } from 'vitest'
 
 import { ROLE } from '@/lib/roles'
 
 import { resolveLogsViewAccess } from '../components/usage-logs-provider'
+import { buildApiParams } from '../lib/utils'
 
 describe('usage log access tier', () => {
   test('keeps users and elevated self views on the self tier', () => {
     assert.equal(resolveLogsViewAccess(ROLE.USER, 'all'), 'self')
+    assert.equal(resolveLogsViewAccess(ROLE.USER, 'exclude_self'), 'self')
     assert.equal(resolveLogsViewAccess(ROLE.ADMIN, 'self'), 'self')
     assert.equal(resolveLogsViewAccess(ROLE.SUPER_ADMIN, 'self'), 'self')
   })
@@ -33,5 +36,30 @@ describe('usage log access tier', () => {
   test('distinguishes admin and root while viewing all logs', () => {
     assert.equal(resolveLogsViewAccess(ROLE.ADMIN, 'all'), 'admin')
     assert.equal(resolveLogsViewAccess(ROLE.SUPER_ADMIN, 'all'), 'root')
+    assert.equal(resolveLogsViewAccess(ROLE.ADMIN, 'exclude_self'), 'admin')
+    assert.equal(
+      resolveLogsViewAccess(ROLE.SUPER_ADMIN, 'exclude_self'),
+      'root'
+    )
+  })
+
+  test('excludes the viewer only for an explicit administrator scope', () => {
+    const config = {
+      page: 2,
+      pageSize: 20,
+      searchParams: { username: 'bob', startTime: 1000, endTime: 2000 },
+      isAdmin: true,
+      excludeSelf: true,
+    }
+    assert.equal(buildApiParams(config).exclude_self, true)
+    assert.equal(buildApiParams(config).username, 'bob')
+    assert.equal(
+      buildApiParams({ ...config, excludeSelf: false }).exclude_self,
+      undefined
+    )
+    assert.equal(
+      buildApiParams({ ...config, isAdmin: false }).exclude_self,
+      undefined
+    )
   })
 })

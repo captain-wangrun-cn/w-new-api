@@ -8,6 +8,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/tokenkit"
 )
 
@@ -113,6 +114,30 @@ func (a *ResponsesUsageAccumulator) Finish() *dto.Usage {
 		a.usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(a.usage.BillingUsage, a.usage.CompletionTokens)
 	}
 	return a.usage
+}
+
+// ResponsesOutcomeError builds a retryable NewAPIError from a stream's failed
+// outcome, so pre-output stream failures flow through the standard retry loop
+// and channel keyword matching.
+func ResponsesOutcomeError(info *relaycommon.RelayInfo, status int) *types.NewAPIError {
+	msg := "upstream returned a failed response before any output"
+	code := ""
+	errType := ""
+	if info != nil && info.StreamStatus != nil {
+		if out := info.StreamStatus.OutcomeSnapshot(); out.ErrorCode != "" {
+			code = out.ErrorCode
+		}
+		if out := info.StreamStatus.OutcomeSnapshot(); out.ErrorType != "" {
+			errType = out.ErrorType
+		}
+	}
+	if code != "" {
+		msg = msg + ": " + code
+	}
+	if errType != "" {
+		msg = msg + " (" + errType + ")"
+	}
+	return types.NewOpenAIError(fmt.Errorf("%s", msg), types.ErrorCodeBadResponse, status)
 }
 
 // ObserveResponsesOutcome records the protocol outcome of one Responses event

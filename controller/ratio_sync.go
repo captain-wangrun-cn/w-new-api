@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/samber/lo"
 
@@ -208,27 +209,53 @@ func modelPricingSyncValues(data map[string]any, name string) map[string]any {
 	return values
 }
 
-func FetchUpstreamRatios(c *gin.Context) {
-	var req dto.UpstreamRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		common.SysError(common.LogText("failed to bind upstream request: %s", err.Error()))
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid request parameter format"))
-		return
-	}
+func fetchUpstreamPricing(ctx context.Context, req dto.UpstreamRequest) ([]upstreamResult, error) {
 
 	if req.Timeout <= 0 {
 		req.Timeout = defaultTimeoutSeconds
 	}
 
+	var channelCredentials map[string]string
+	_ = common.Unmarshal([]byte(operation_setting.FundChannelCredentials), &channelCredentials)
 	var upstreams []dto.UpstreamDTO
 
 	if len(req.Upstreams) > 0 {
+		// Channel PATs and custom-upstream keys are restored server-side so GET never
+		// exposes plaintext credentials to the browser.
+		for i := range req.Upstreams {
+			u := &req.Upstreams[i]
+			if u.ID > 0 && normalizeSyncCredential(u.Key) == "" {
+				if key := normalizeSyncCredential(channelCredentials[strconv.Itoa(u.ID)]); key != "" {
+					u.Key = key
+				}
+			}
+		}
+		// 浏览器不再收到明文凭证：按 name+base_url+endpoint 命中已存自定义上游时，
+		// 请求未带 key 则补回已存 key，仅用于本次服务端代理请求。
+		var stored []operation_setting.FundCustomUpstream
+		_ = common.Unmarshal([]byte(operation_setting.FundUpstreamCustom), &stored)
+		storedKeys := make(map[string]string, len(stored))
+		for _, u := range stored {
+			if key := normalizeSyncCredential(u.Key); key != "" {
+				storedKeys[redactKeyLookup(u.Name, strings.TrimRight(u.BaseURL, "/"), u.Endpoint)] = key
+			}
+		}
 		for _, u := range req.Upstreams {
 			if strings.HasPrefix(u.BaseURL, "http") {
 				if u.Endpoint == "" {
 					u.Endpoint = defaultEndpoint
 				}
 				u.BaseURL = strings.TrimRight(u.BaseURL, "/")
+				if normalizeSyncCredential(u.Key) == "" && u.ID > 0 {
+					if key := normalizeSyncCredential(channelCredentials[strconv.Itoa(u.ID)]); key != "" {
+						u.Key = key
+					}
+				}
+				if normalizeSyncCredential(u.Key) == "" {
+					if saved, ok := storedKeys[redactKeyLookup(u.Name, u.BaseURL, u.Endpoint)]; ok {
+						u.Key = saved
+					}
+				}
 				upstreams = append(upstreams, u)
 			}
 		}
@@ -239,9 +266,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 		}
 		dbChannels, err := model.GetChannelsByIds(intIds)
 		if err != nil {
-			logger.LogError(c.Request.Context(), common.LogText("failed to query channels: %s", err.Error()))
-			common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to query channels"))
-			return
+			return nil, err
 		}
 		for _, ch := range dbChannels {
 			if base := ch.GetBaseURL(); strings.HasPrefix(base, "http") {
@@ -250,14 +275,14 @@ func FetchUpstreamRatios(c *gin.Context) {
 					Name:     ch.Name,
 					BaseURL:  strings.TrimRight(base, "/"),
 					Endpoint: "",
+					Key:      normalizeSyncCredential(channelCredentials[strconv.Itoa(ch.Id)]),
 				})
 			}
 		}
 	}
 
 	if len(upstreams) == 0 {
-		common.ApiErrorT(c, "No valid upstream channel")
-		return
+		return nil, fmt.Errorf("No valid upstream channel")
 	}
 
 	var wg sync.WaitGroup
@@ -284,6 +309,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 		}
 		return dialer.DialContext(ctx, network, addr)
 	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
 
 	for _, chn := range upstreams {
@@ -302,6 +328,8 @@ func FetchUpstreamRatios(c *gin.Context) {
 				fullURL = chItem.BaseURL + "/v1/models"
 			} else if strings.HasPrefix(endpoint, "http://") || strings.HasPrefix(endpoint, "https://") {
 				fullURL = endpoint
+			} else if strings.HasSuffix(chItem.BaseURL, "/api/pricing") && endpoint == "" {
+				fullURL = chItem.BaseURL
 			} else {
 				if endpoint == "" {
 					endpoint = defaultEndpoint
@@ -317,36 +345,29 @@ func FetchUpstreamRatios(c *gin.Context) {
 				uniqueName = fmt.Sprintf("%s(%d)", chItem.Name, chItem.ID)
 			}
 
-			ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(req.Timeout)*time.Second)
+			requestCtx, cancel := context.WithTimeout(ctx, time.Duration(req.Timeout)*time.Second)
 			defer cancel()
 
-			httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
+			httpReq, err := http.NewRequestWithContext(requestCtx, http.MethodGet, fullURL, nil)
 			if err != nil {
-				logger.LogWarn(c.Request.Context(), common.LogText("build request failed: %s", err.Error()))
+				logger.LogWarn(ctx, common.LogText("build request failed: %s", err.Error()))
 				ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
 				return
 			}
 
-			// OpenRouter requires Bearer token auth
-			if isOpenRouter && chItem.ID != 0 {
+			httpReq.Header.Set("Accept", "application/json")
+			httpReq.Header.Set("User-Agent", "new-api-pricing-sync")
+			// 需要鉴权的定价接口：优先用请求自带 key（如目标站 dashboard 访问令牌），
+			// 渠道上游回退到渠道密钥。凭证始终经 normalizeSyncCredential 清洗。
+			if credential := normalizeSyncCredential(chItem.Key); credential != "" {
+				httpReq.Header.Set("Authorization", "Bearer "+credential)
+			} else if chItem.ID != 0 && model.DB != nil {
 				dbCh, err := model.GetChannelById(chItem.ID, true)
-				if err != nil {
-					ch <- upstreamResult{Name: uniqueName, Err: "failed to get channel key: " + err.Error()}
-					return
+				if err == nil {
+					if key, _, apiErr := dbCh.GetNextEnabledKey(); apiErr == nil && strings.TrimSpace(key) != "" {
+						httpReq.Header.Set("Authorization", "Bearer "+normalizeSyncCredential(key))
+					}
 				}
-				key, _, apiErr := dbCh.GetNextEnabledKey()
-				if apiErr != nil {
-					ch <- upstreamResult{Name: uniqueName, Err: "failed to get enabled channel key: " + apiErr.Error()}
-					return
-				}
-				if strings.TrimSpace(key) == "" {
-					ch <- upstreamResult{Name: uniqueName, Err: "no API key configured for this channel"}
-					return
-				}
-				httpReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(key))
-			} else if isOpenRouter {
-				ch <- upstreamResult{Name: uniqueName, Err: "OpenRouter requires a valid channel with API key"}
-				return
 			}
 
 			// 简单重试：最多 3 次，指数退避
@@ -360,25 +381,29 @@ func FetchUpstreamRatios(c *gin.Context) {
 				time.Sleep(time.Duration(200*(1<<attempt)) * time.Millisecond)
 			}
 			if lastErr != nil {
-				logger.LogWarn(c.Request.Context(), common.LogText("http error on %s: %s", chItem.Name, lastErr.Error()))
+				logger.LogWarn(ctx, common.LogText("http error on %s: %s", chItem.Name, lastErr.Error()))
 				ch <- upstreamResult{Name: uniqueName, Err: lastErr.Error()}
 				return
 			}
 			defer resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
-				logger.LogWarn(c.Request.Context(), common.LogText("non-200 from %s: %s", chItem.Name, resp.Status))
-				ch <- upstreamResult{Name: uniqueName, Err: resp.Status}
+				logger.LogWarn(ctx, common.LogText("non-200 from %s: %s", chItem.Name, resp.Status))
+				ch <- upstreamResult{Name: uniqueName, Err: describeSyncAuthFailure(resp.StatusCode, chItem.Key != "")}
 				return
 			}
 
 			// Content-Type 和响应体大小校验
 			if ct := resp.Header.Get("Content-Type"); ct != "" && !strings.Contains(strings.ToLower(ct), "application/json") {
-				logger.LogWarn(c.Request.Context(), common.LogText("unexpected content-type from %s: %s", chItem.Name, ct))
+				logger.LogWarn(ctx, common.LogText("unexpected content-type from %s: %s", chItem.Name, ct))
 			}
-			limited := io.LimitReader(resp.Body, maxRatioConfigBytes)
+			limited := io.LimitReader(resp.Body, maxRatioConfigBytes+1)
 			bodyBytes, err := io.ReadAll(limited)
+			if len(bodyBytes) > maxRatioConfigBytes {
+				ch <- upstreamResult{Name: uniqueName, Err: "Upstream pricing response is too large"}
+				return
+			}
 			if err != nil {
-				logger.LogWarn(c.Request.Context(), common.LogText("read response failed from %s: %s", chItem.Name, err.Error()))
+				logger.LogWarn(ctx, common.LogText("read response failed from %s: %s", chItem.Name, err.Error()))
 				ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
 				return
 			}
@@ -387,7 +412,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 			if isOpenRouter {
 				converted, err := convertOpenRouterToRatioData(bytes.NewReader(bodyBytes))
 				if err != nil {
-					logger.LogWarn(c.Request.Context(), common.LogText("OpenRouter parse failed from %s: %s", chItem.Name, err.Error()))
+					logger.LogWarn(ctx, common.LogText("OpenRouter parse failed from %s: %s", chItem.Name, err.Error()))
 					ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
 					return
 				}
@@ -399,7 +424,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 			if isModelsDev {
 				converted, err := convertModelsDevToRatioData(bytes.NewReader(bodyBytes))
 				if err != nil {
-					logger.LogWarn(c.Request.Context(), common.LogText("models.dev parse failed from %s: %s", chItem.Name, err.Error()))
+					logger.LogWarn(ctx, common.LogText("models.dev parse failed from %s: %s", chItem.Name, err.Error()))
 					ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
 					return
 				}
@@ -417,13 +442,17 @@ func FetchUpstreamRatios(c *gin.Context) {
 			}
 
 			if err := common.DecodeJson(bytes.NewReader(bodyBytes), &body); err != nil {
-				logger.LogWarn(c.Request.Context(), common.LogText("json decode failed from %s: %s", chItem.Name, err.Error()))
+				logger.LogWarn(ctx, common.LogText("json decode failed from %s: %s", chItem.Name, err.Error()))
 				ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
 				return
 			}
 
 			if !body.Success {
-				ch <- upstreamResult{Name: uniqueName, Err: body.Message}
+				message := strings.TrimSpace(body.Message)
+				if message == "" {
+					message = "Upstream pricing request failed"
+				}
+				ch <- upstreamResult{Name: uniqueName, Err: message}
 				return
 			}
 
@@ -448,21 +477,22 @@ func FetchUpstreamRatios(c *gin.Context) {
 
 			// 如果不是 type1，则尝试按 type2 (/api/pricing) 解析
 			var pricingItems []struct {
-				ModelName            string   `json:"model_name"`
-				QuotaType            int      `json:"quota_type"`
-				ModelRatio           *float64 `json:"model_ratio"`
-				ModelPrice           *float64 `json:"model_price"`
-				CompletionRatio      *float64 `json:"completion_ratio"`
-				CacheRatio           *float64 `json:"cache_ratio"`
-				CreateCacheRatio     *float64 `json:"create_cache_ratio"`
-				ImageRatio           *float64 `json:"image_ratio"`
-				AudioRatio           *float64 `json:"audio_ratio"`
-				AudioCompletionRatio *float64 `json:"audio_completion_ratio"`
-				BillingMode          string   `json:"billing_mode"`
-				BillingExpr          string   `json:"billing_expr"`
+				ModelName            string         `json:"model_name"`
+				QuotaType            int            `json:"quota_type"`
+				ModelRatio           *float64       `json:"model_ratio"`
+				ModelPrice           *float64       `json:"model_price"`
+				CompletionRatio      *float64       `json:"completion_ratio"`
+				CacheRatio           *float64       `json:"cache_ratio"`
+				CreateCacheRatio     *float64       `json:"create_cache_ratio"`
+				ImageRatio           *float64       `json:"image_ratio"`
+				AudioRatio           *float64       `json:"audio_ratio"`
+				AudioCompletionRatio *float64       `json:"audio_completion_ratio"`
+				BillingMode          string         `json:"billing_mode"`
+				BillingExpr          string         `json:"billing_expr"`
+				UsageSchema          map[string]any `json:"billing_usage_schema"`
 			}
 			if err := common.Unmarshal(body.Data, &pricingItems); err != nil {
-				logger.LogWarn(c.Request.Context(), common.LogText("unrecognized data format from %s: %s", chItem.Name, err.Error()))
+				logger.LogWarn(ctx, common.LogText("unrecognized data format from %s: %s", chItem.Name, err.Error()))
 				ch <- upstreamResult{Name: uniqueName, Err: "failed to parse the upstream response"}
 				return
 			}
@@ -477,6 +507,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 			modelPriceMap := make(map[string]float64)
 			billingModeMap := make(map[string]string)
 			billingExprMap := make(map[string]string)
+			usageSchemaMap := make(map[string]any)
 
 			for _, item := range pricingItems {
 				if item.ModelName == "" {
@@ -485,6 +516,9 @@ func FetchUpstreamRatios(c *gin.Context) {
 				if item.BillingMode == billing_setting.BillingModeTieredExpr {
 					billingModeMap[item.ModelName] = billing_setting.BillingModeTieredExpr
 					billingExprMap[item.ModelName] = item.BillingExpr
+					if len(item.UsageSchema) > 0 {
+						usageSchemaMap[item.ModelName] = item.UsageSchema
+					}
 					continue
 				}
 				if item.QuotaType == 1 {
@@ -563,13 +597,65 @@ func FetchUpstreamRatios(c *gin.Context) {
 				converted[billing_setting.BillingExprField] = valueMap(billingExprMap)
 			}
 
+			converted["billing_usage_schema"] = usageSchemaMap
 			ch <- upstreamResult{Name: uniqueName, Data: converted}
 		}(chn)
 	}
 
 	wg.Wait()
 	close(ch)
+	results := make([]upstreamResult, 0, len(upstreams))
+	for result := range ch {
+		results = append(results, result)
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].Name < results[j].Name })
+	return results, nil
+}
 
+// normalizeSyncCredential 清洗调用方提交的凭证：去空白、剥离多余的 Bearer 前缀、
+// 拒绝含换行的值（防止多 key 文本被整体作为单个 Header 值发出）。空值返回空串。
+func normalizeSyncCredential(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	for range 2 {
+		if len(trimmed) >= 7 && strings.EqualFold(trimmed[:7], "Bearer ") {
+			trimmed = strings.TrimSpace(trimmed[7:])
+		} else {
+			break
+		}
+	}
+	if trimmed == "" || strings.EqualFold(trimmed, "Bearer") || strings.ContainsAny(trimmed, "\r\n") {
+		return ""
+	}
+	return trimmed
+}
+
+// describeSyncAuthFailure 返回安全可操作的远端拒绝摘要；不含凭证或上游响应体。
+func describeSyncAuthFailure(status int, hasCredential bool) string {
+	credentialState := "without a credential"
+	if hasCredential {
+		credentialState = "with a credential the upstream rejected"
+	}
+	switch status {
+	case http.StatusUnauthorized:
+		return fmt.Sprintf("upstream returned %d Unauthorized (%s): a New API /api/pricing that requires login accepts a dashboard access token (nap_) from that site, not a provider relay key; check the upstream pricing module settings", status, credentialState)
+	case http.StatusForbidden:
+		return fmt.Sprintf("upstream returned %d Forbidden (%s): the upstream pricing module may be disabled or not exposed; enable pricing access on the upstream or configure a permitted endpoint", status, credentialState)
+	default:
+		return fmt.Sprintf("upstream returned %d (%s)", status, credentialState)
+	}
+}
+
+func FetchUpstreamRatios(c *gin.Context) {
+	var req dto.UpstreamRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid request parameter format"))
+		return
+	}
+	results, err := fetchUpstreamPricing(c.Request.Context(), req)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	localData := effectivePricingSyncData(getLocalPricingSyncData())
 
 	var testResults []dto.TestResult
@@ -577,8 +663,9 @@ func FetchUpstreamRatios(c *gin.Context) {
 		name string
 		data map[string]any
 	}
+	rawUpstreams := make(map[string]map[string]any)
 
-	for r := range ch {
+	for _, r := range results {
 		if r.Err != "" {
 			testResults = append(testResults, dto.TestResult{
 				Name:   r.Name,
@@ -590,6 +677,8 @@ func FetchUpstreamRatios(c *gin.Context) {
 				Name:   r.Name,
 				Status: "success",
 			})
+			// raw 保留未归一化的上游倍率表，供资金管理等只读场景换算成本使用。
+			rawUpstreams[r.Name] = r.Data
 			successfulChannels = append(successfulChannels, struct {
 				name string
 				data map[string]any
@@ -627,6 +716,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 			"differences":  differences,
 			"prices":       prices,
 			"test_results": testResults,
+			"raw":          rawUpstreams,
 		},
 	})
 }

@@ -3,6 +3,7 @@ package console_setting
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -86,7 +87,7 @@ func getJSONList(jsonStr string) []map[string]any {
 }
 
 func ValidateConsoleSettings(settingsStr string, settingType string) error {
-	if settingsStr == "" {
+	if settingsStr == "" && settingType != "UpstreamQuotaProviders" && settingType != "UpstreamQuotaModelTypes" && settingType != "UpstreamQuotaDisplayNames" {
 		return nil
 	}
 
@@ -99,6 +100,13 @@ func ValidateConsoleSettings(settingsStr string, settingType string) error {
 		return validateFAQ(settingsStr)
 	case "UptimeKumaGroups":
 		return validateUptimeKumaGroups(settingsStr)
+	case "UpstreamQuotaProviders":
+		return validateUpstreamQuotaSelection(settingsStr, UpstreamQuotaProviderIDs)
+	case "UpstreamQuotaModelTypes":
+		return validateUpstreamQuotaSelection(settingsStr, UpstreamQuotaModelTypeIDs)
+	case "UpstreamQuotaDisplayNames":
+		_, err := NormalizeUpstreamQuotaDisplayNames(settingsStr)
+		return err
 	default:
 		return common.NewMessage("Unknown setting type: {{type}}", map[string]any{"type": settingType})
 	}
@@ -258,6 +266,80 @@ func GetAnnouncements() []map[string]any {
 
 func GetFAQ() []map[string]any {
 	return getJSONList(GetConsoleSetting().FAQ)
+}
+
+// validateUpstreamQuotaSelection 校验上游额度面板的供应商/模型类型筛选：
+// 必须是 JSON 字符串数组，支持 ["*"]（全部）与 []（隐藏全部），
+// 但不允许通配符与具体 ID 混用，也不允许未知 ID。
+func validateUpstreamQuotaSelection(settingsStr string, validIDs []string) error {
+	var list []string
+	if len(settingsStr) > 1024 || common.UnmarshalJsonStr(settingsStr, &list) != nil || list == nil {
+		return common.NewMessage("Invalid upstream quota selection")
+	}
+	if slices.Contains(list, UpstreamQuotaSelectionAll) {
+		if len(list) != 1 {
+			return common.NewMessage("Invalid upstream quota selection")
+		}
+		return nil
+	}
+	for _, id := range list {
+		if !slices.Contains(validIDs, id) {
+			return common.NewMessage("Unknown upstream quota selection")
+		}
+	}
+	return nil
+}
+
+// GetUpstreamQuotaDisplayNames 解析显示别名配置，无效或空配置回退为空映射（使用默认显示）。
+func GetUpstreamQuotaDisplayNames() map[string]string {
+	names := map[string]string{}
+	var raw map[string]string
+	if common.UnmarshalJsonStr(GetConsoleSetting().UpstreamQuotaDisplayNames, &raw) != nil {
+		return names
+	}
+	for key, value := range raw {
+		if !slices.Contains(UpstreamQuotaDisplayNameKeys, key) {
+			continue
+		}
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" || len([]rune(trimmed)) > 40 ||
+			strings.ContainsFunc(trimmed, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			continue
+		}
+		names[key] = trimmed
+	}
+	return names
+}
+
+// NormalizeUpstreamQuotaDisplayNames 校验并返回规范化后的存储字符串：
+// 值去除首尾空白后按 `{"key":"value"}` 形式保存，空对象返回 `{}`。
+func NormalizeUpstreamQuotaDisplayNames(settingsStr string) (string, error) {
+	if len(settingsStr) > 4096 {
+		return "", common.NewMessage("Invalid upstream quota display names")
+	}
+	var raw map[string]string
+	if common.UnmarshalJsonStr(settingsStr, &raw) != nil || raw == nil {
+		return "", common.NewMessage("Invalid upstream quota display names")
+	}
+	names := map[string]string{}
+	for key, value := range raw {
+		if !slices.Contains(UpstreamQuotaDisplayNameKeys, key) {
+			return "", common.NewMessage("Invalid upstream quota display names")
+		}
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" || len([]rune(trimmed)) > 40 {
+			return "", common.NewMessage("Invalid upstream quota display names")
+		}
+		if strings.ContainsFunc(trimmed, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return "", common.NewMessage("Invalid upstream quota display names")
+		}
+		names[key] = trimmed
+	}
+	data, err := common.Marshal(names)
+	if err != nil {
+		return "", common.NewMessage("Invalid upstream quota display names")
+	}
+	return string(data), nil
 }
 
 func validateUptimeKumaGroups(groupsStr string) error {

@@ -160,6 +160,7 @@ export function buildApiParams(config: {
   searchParams: Record<string, unknown>
   columnFilters?: Array<{ id: string; value: unknown }>
   isAdmin: boolean
+  excludeSelf?: boolean
 }): GetLogsParams {
   const { page, pageSize, searchParams, columnFilters = [], isAdmin } = config
 
@@ -183,6 +184,7 @@ export function buildApiParams(config: {
   const params: GetLogsParams = {
     p: page,
     page_size: pageSize,
+    ...(isAdmin && config.excludeSelf ? { exclude_self: true } : {}),
     ...(searchParams.type ? { type: processType(searchParams.type) } : {}),
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
@@ -253,6 +255,7 @@ export async function fetchLogsByCategory(
       searchParams,
       columnFilters,
       isAdmin,
+      excludeSelf: config.excludeSelf,
     })
     return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
   }
@@ -267,6 +270,7 @@ export async function fetchLogsByCategory(
 
   const paramsWithFilter = {
     ...baseParams,
+    ...(isAdmin && config.excludeSelf ? { exclude_self: true } : {}),
     ...(logCategory === 'drawing'
       ? { mj_id: searchParams.filter as string | undefined }
       : {}),

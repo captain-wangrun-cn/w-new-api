@@ -143,6 +143,184 @@ describe('expression price summaries', () => {
       summary?.primaryEntries.every((entry) => !entry.formattedRange)
     ).toBe(true)
   })
+  test.each([
+    ['2026-09-07T10:00:00Z', [1, 4]],
+    ['2026-09-07T12:00:00Z', [2, 8]],
+  ])(
+    'applies only currently matched conditional multipliers at %s',
+    (now, prices) => {
+      const model = pricingModel({
+        billing_mode: 'tiered_expr',
+        billing_expr:
+          'tier("base", p * 2 + c * 8) * (hour("UTC") < 12 ? 0.5 : 1) * (header("priority") == "high" ? 3 : 1)',
+      })
+      const options = { tokenUnit: 'M' as const, now: new Date(now) }
+      expect(
+        getDynamicPricingSummary(model, options)?.entries.map(
+          (entry) => entry.value
+        )
+      ).toEqual(prices)
+      expect(
+        getDynamicPricingSummary(model, {
+          ...options,
+          applyRequestMultipliers: false,
+        })?.entries.map((entry) => entry.value)
+      ).toEqual([2, 8])
+    }
+  )
+
+  test.each([
+    ['len >= 272000', '2026-09-07T10:00:00Z', [1, 4, 0.25]],
+    ['len >= 272000', '2026-09-07T12:00:00Z', [2, 8, 0.5]],
+    ['p > 272000', '2026-09-07T10:00:00Z', [1, 4, 0.25]],
+  ])(
+    'previews normal context prices for %s at %s while applying independent time multipliers',
+    (condition, now, prices) => {
+      const summary = getDynamicPricingSummary(
+        pricingModel({
+          billing_mode: 'tiered_expr',
+          billing_expr: `(${condition} ? tier("long_context", p * 4 + c * 16 + cr * 1) : tier("normal", p * 2 + c * 8 + cr * 0.5)) * (hour("UTC") < 12 ? 0.5 : 1) * (header("priority") == "high" ? 3 : 1)`,
+        }),
+        { tokenUnit: 'M', now: new Date(now) }
+      )
+      expect(summary?.tier?.label).toBe('normal')
+      expect(summary?.entries.map((entry) => entry.value)).toEqual(prices)
+      expect(summary?.tiers.map((entry) => entry.label)).toEqual([
+        'long_context',
+        'normal',
+      ])
+      expect(summary?.hasRequestRules).toBe(true)
+    }
+  )
+
+  test.each([
+    ['2026-09-07T10:00:00Z', 'day_normal', [2, 8]],
+    ['2026-09-07T12:00:00Z', 'night_normal', [1, 4]],
+  ])(
+    'previews the normal context tier inside the active time period at %s',
+    (now, label, prices) => {
+      const summary = getDynamicPricingSummary(
+        pricingModel({
+          billing_mode: 'tiered_expr',
+          billing_expr:
+            'hour("UTC") < 12 ? (len >= 272000 ? tier("day_long", p * 4 + c * 16) : tier("day_normal", p * 2 + c * 8)) : (len >= 272000 ? tier("night_long", p * 2 + c * 8) : tier("night_normal", p * 1 + c * 4))',
+        }),
+        { tokenUnit: 'M', now: new Date(now) }
+      )
+      expect(summary?.tier?.label).toBe(label)
+      expect(summary?.primaryEntries.map((entry) => entry.value)).toEqual(
+        prices
+      )
+      expect(summary?.tiers).toHaveLength(4)
+      expect(summary?.isTimePricing).toBe(true)
+    }
+  )
+
+  test('stacks matched conditional multipliers including a zero price and scales cache prices', () => {
+    const summary = getDynamicPricingSummary(
+      pricingModel({
+        billing_mode: 'tiered_expr',
+        billing_expr:
+          'tier("base", p * 2 + cr * 0.5 + c * 8) * (hour("UTC") < 12 ? 0.5 : 1) * (weekday("UTC") == 1 ? 0 : 1)',
+      }),
+      { tokenUnit: 'M', now: new Date('2026-09-07T10:00:00Z') }
+    )
+    expect(summary?.entries.map((entry) => entry.value)).toEqual([0, 0, 0])
+    expect(summary?.entries.map((entry) => entry.formatted)).toEqual([
+      '$0',
+      '$0',
+      '$0',
+    ])
+  })
+
+  test('scales fixed prices without applying a token divisor', () => {
+    const model = pricingModel({
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("base", fixed(0.2)) * (hour("UTC") < 12 ? 0.5 : 1)',
+    })
+    const options = {
+      now: new Date('2026-09-07T10:00:00Z'),
+      groupRatioMultiplier: 2,
+    }
+    const entry = getDynamicPricingSummary(model, {
+      ...options,
+      tokenUnit: 'K',
+    })?.entries[0]
+    expect(entry?.value).toBe(0.1)
+    expect(entry?.formatted).toBe('$0.2')
+    expect(entry?.formatted).toBe(
+      getDynamicPricingSummary(model, { ...options, tokenUnit: 'M' })
+        ?.entries[0].formatted
+    )
+  })
+
+  test('applies time multipliers to task price ranges, constants and example totals', () => {
+    const model = pricingModel({
+      billing_mode: 'tiered_expr',
+      billing_expr:
+        '(u("mode") == "pro" ? tier("pro", u("seconds") * 0.8 + 0.2) : tier("std", u("seconds") * 0.4 + 0.2)) * (hour("UTC") < 12 ? 0.5 : 1)',
+      billing_usage_schema: {
+        seconds: { type: 'number', unit: 'second' },
+        mode: { enum: ['std', 'pro'] },
+      },
+      billing_usage_examples: [
+        { label: 'Standard clip', facts: { seconds: 10, mode: 'std' } },
+      ],
+    })
+    const options = {
+      tokenUnit: 'M' as const,
+      now: new Date('2026-09-07T10:00:00Z'),
+    }
+    const summary = getDynamicPricingSummary(model, options)
+    expect(summary?.primaryEntries[0].formattedRange).toBe('$0.2 – $0.4')
+    expect(summary?.secondaryEntries[0].value).toBe(0.1)
+    expect(getCardExamplePrice(model, options)?.total).toBe(2.1)
+  })
+
+  test('merges provider ranges after applying each provider conditional multiplier', () => {
+    const model = pricingModel({
+      billing_plugin_variants: [
+        {
+          plugin_key: 'provider-a',
+          plugin_name: 'Provider A',
+          billing_mode: 'tiered_expr',
+          billing_expr:
+            'tier("base", u("seconds") * 0.4) * (hour("UTC") < 12 ? 0.5 : 1)',
+          billing_usage_schema: { seconds: { type: 'number', unit: 'second' } },
+        },
+        {
+          plugin_key: 'provider-b',
+          plugin_name: 'Provider B',
+          billing_mode: 'tiered_expr',
+          billing_expr:
+            'tier("base", u("seconds") * 0.8) * (hour("UTC") < 12 ? 2 : 1)',
+          billing_usage_schema: { seconds: { type: 'number', unit: 'second' } },
+        },
+      ],
+    })
+    const summary = getDynamicPricingSummary(model, {
+      tokenUnit: 'M',
+      now: new Date('2026-09-07T10:00:00Z'),
+    })
+    expect(summary?.entries[0].formattedRange).toBe('$0.2 – $1.6')
+  })
+
+  test('leaves conditions with unavailable request or server timezone context at their original price', () => {
+    for (const condition of [
+      'hour("Local") < 12',
+      'hour("UTC") < 12 && header("priority") == "high"',
+    ]) {
+      const summary = getDynamicPricingSummary(
+        pricingModel({
+          billing_mode: 'tiered_expr',
+          billing_expr: `tier("base", p * 2 + c * 8) * (${condition} ? 0.5 : 1)`,
+        }),
+        { tokenUnit: 'M', now: new Date('2026-09-07T10:00:00Z') }
+      )
+      expect(summary?.entries.map((entry) => entry.value)).toEqual([2, 8])
+    }
+  })
+
   test('keeps the first token tier even when a later tier is cheaper', () => {
     const summary = getDynamicPricingSummary(
       pricingModel({

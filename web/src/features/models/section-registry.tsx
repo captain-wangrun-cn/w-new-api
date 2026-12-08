@@ -27,6 +27,7 @@ const MODELS_SECTIONS = [
     titleKey: 'Models',
     build: () => null, // Content is rendered directly in the page component
   },
+  { id: 'costs', titleKey: 'Model Costs', build: () => null },
   {
     id: 'vendors',
     titleKey: 'Vendors',

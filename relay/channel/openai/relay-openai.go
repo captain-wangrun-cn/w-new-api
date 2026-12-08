@@ -122,8 +122,33 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
 
+	// sanitize_tool_schema opts a channel in to the strict stream handling
+	// below; every other channel keeps the legacy behavior.
+	optInStream := info.ChannelMeta != nil && info.ChannelSetting.SanitizeToolSchema
+	var streamErr *types.NewAPIError
+	forwarded := false
+
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if optInStream {
+			if upstreamErr := upstreamStreamError(data); upstreamErr != nil {
+				if !forwarded {
+					// Nothing reached the client, so the relay layer can retry
+					// on another channel or answer with a real error instead of
+					// an empty response billed at the estimated prompt size.
+					streamErr = upstreamErr
+					sr.Stop(upstreamErr)
+					return
+				}
+				sr.Error(upstreamErr)
+				if info.RelayFormat != types.RelayFormatOpenAI {
+					// Output already started. Converting this frame would end
+					// the stream as if a complete answer had been delivered.
+					return
+				}
+			}
+		}
 		if lastStreamData != "" {
+			forwarded = true
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
 				common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
 				sr.Error(err)
@@ -144,6 +169,22 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	})
 
 	info.StreamStatus.RequireTerminal()
+
+	if streamErr != nil {
+		return nil, streamErr
+	}
+
+	// Some upstreams answer 200 with frames that carry neither output nor a
+	// stop reason. On opt-in channels that is a failed attempt, not an empty
+	// answer: the relay layer retries elsewhere and nobody is billed for it.
+	if emptyUpstreamStream(info, &responseTextBuilder, toolCount) {
+		logger.LogError(c, common.LogText("upstream stream ended without output or stop reason: received=%d, frame=%s",
+			info.ReceivedResponseCount, common.LocalLogPreview(lastStreamData)))
+		if !forwarded || info.RelayFormat != types.RelayFormatOpenAI {
+			info.StreamStatus.MarkFailed(string(types.ErrorCodeBadResponse), "upstream_error", http.StatusInternalServerError)
+			return nil, types.NewOpenAIError(fmt.Errorf("upstream returned an empty stream"), types.ErrorCodeBadResponse, http.StatusInternalServerError)
+		}
+	}
 
 	// 处理最后的响应
 	shouldSendLastResp := true
@@ -192,9 +233,59 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		info.CountBillableToolCall(dto.BuildInCallFunctionCall, name)
 	}
 
+	if optInStream && lastStreamData != "" {
+		// Chunks are converted one step late, so the final one is converted
+		// below without the counter increment the loop performs. Count it too:
+		// otherwise a one-chunk stream is emitted without message_start and a
+		// two-chunk stream opens with message_start twice.
+		info.IncrSendResponseCount()
+	}
 	HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
 
 	return usage, nil
+}
+
+// emptyUpstreamStream reports whether an opt-in channel's stream ended normally
+// without any text, reasoning, or tool output and without a stop reason. A
+// finished answer with no content keeps its legacy handling.
+func emptyUpstreamStream(info *relaycommon.RelayInfo, responseText *strings.Builder, toolCount int) bool {
+	if info == nil || info.ChannelMeta == nil || !info.ChannelSetting.SanitizeToolSchema || info.StreamStatus == nil {
+		return false
+	}
+	return info.StreamStatus.IsNormalEnd() && info.StreamStatus.ResponseOutcome() == "" &&
+		responseText.Len() == 0 && toolCount == 0
+}
+
+// upstreamStreamError reports a failure that an OpenAI-compatible upstream
+// delivered inside a successful response stream, such as
+// data: {"error":{"message":"...","type":"server_error"}}. It returns nil for
+// regular chunks and for frames whose error field carries no message.
+func upstreamStreamError(data string) *types.NewAPIError {
+	if !strings.Contains(data, `"error"`) {
+		return nil
+	}
+	var envelope dto.GeneralErrorResponse
+	if err := common.UnmarshalJsonStr(data, &envelope); err != nil {
+		return nil
+	}
+	var openAIError types.OpenAIError
+	switch common.GetJsonType(envelope.Error) {
+	case "object":
+		if err := common.Unmarshal(envelope.Error, &openAIError); err != nil || openAIError.Message == "" {
+			return nil
+		}
+	case "string":
+		if err := common.Unmarshal(envelope.Error, &openAIError.Message); err != nil || openAIError.Message == "" {
+			return nil
+		}
+	default:
+		return nil
+	}
+	var chunk dto.ChatCompletionsStreamResponse
+	if err := common.UnmarshalJsonStr(data, &chunk); err != nil || len(chunk.Choices) > 0 {
+		return nil
+	}
+	return types.WithOpenAIError(openAIError, http.StatusInternalServerError)
 }
 
 // observeStreamChoices collects billable function call names and records the

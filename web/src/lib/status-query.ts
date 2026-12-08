@@ -21,6 +21,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { getStatus } from '@/lib/api'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 import {
+  DEFAULT_PRICING_CONVERSION,
   useSystemConfigStore,
   type CurrencyConfig,
   type CurrencyDisplayType,
@@ -100,6 +101,17 @@ export function mapStatusDataToConfig(
       | boolean
       | undefined,
     currency,
+    pricingConversion: {
+      enabled:
+        (data.pricing_conversion_enabled as boolean | undefined) ?? false,
+      symbol:
+        (data.pricing_currency_symbol as string | undefined)?.trim() ||
+        DEFAULT_PRICING_CONVERSION.symbol,
+      rate: toNumber(
+        data.pricing_currency_rate,
+        DEFAULT_PRICING_CONVERSION.rate
+      ),
+    },
   }
 }
 

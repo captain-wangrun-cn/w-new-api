@@ -283,6 +283,7 @@ func GetAllMidjourney(c *gin.Context) {
 
 	// 解析其他查询参数
 	queryParams := model.TaskQueryParams{
+		ExcludeUserId:  logFilterFromQuery(c, true).ExcludeUserId,
 		ChannelID:      c.Query("channel_id"),
 		MjID:           c.Query("mj_id"),
 		StartTimestamp: c.Query("start_timestamp"),

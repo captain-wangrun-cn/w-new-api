@@ -7,6 +7,8 @@
   "%s%.6f quota": "%s%.6f 额度",
   "--form 'file=@\"%s\"' (size: %d bytes, content-type: %s)": "--form 'file=@\"%s\"' (大小: %d 字节, content-type: %s)",
   "Add abilities for channel %d failed: %s": "修复渠道一致性: 为渠道 %d 重建 abilities 记录失败: %s",
+  "Aliyun Captcha rejected a verification: %s": "阿里云验证码校验未通过: %s",
+  "Aliyun Captcha verification request failed: %v": "阿里云验证码验签请求失败: %v",
   "Auto selected group: %s": "Auto 分组选定: %s",
   "Auto selecting group: %s, priorityRetry: %d": "Auto 分组尝试: %s, priorityRetry: %d",
   "Batch task %s already transitioned by another process, skip billing": "批量轮询: 任务 %s 的状态已由其他进程更新，跳过计费",

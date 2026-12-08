@@ -68,6 +68,7 @@ import { ApiInfoPanel } from './api-info-panel'
 import { FAQPanel } from './faq-panel'
 import { PerformanceHealthPanel } from './performance-health-panel'
 import { SummaryCards } from './summary-cards'
+import { UpstreamQuotaPanel } from './upstream-quota-panel'
 import { UptimePanel } from './uptime-panel'
 
 const SETUP_GUIDE_VISIBILITY_STORAGE_KEY =
@@ -471,7 +472,11 @@ export function OverviewDashboard() {
     announcements: showAnnouncementsPanel,
     faq: showFAQPanel,
     uptimeKuma: showUptimePanel,
+    upstreamQuota: upstreamQuotaEnabled,
+    setupGuide: showSetupGuide,
+    performanceHealth: performanceHealthEnabled,
   } = useDashboardContentVisibility()
+  const showUpstreamQuotaPanel = Boolean(user) && upstreamQuotaEnabled
   const [manualSetupGuideExpanded, setManualSetupGuideExpanded] = useState<
     boolean | null
   >(() => getSavedSetupGuideExpanded())
@@ -483,6 +488,7 @@ export function OverviewDashboard() {
 
   const apiKeysQuery = useQuery({
     queryKey: ['dashboard', 'overview', 'api-keys'],
+    enabled: showSetupGuide,
     queryFn: async () => {
       const result = requireServerSuccess(await getApiKeys({ p: 1, size: 10 }))
       return result.success ? (result.data?.items ?? []) : []
@@ -492,6 +498,7 @@ export function OverviewDashboard() {
 
   const modelsQuery = useQuery({
     queryKey: ['dashboard', 'overview', 'user-models'],
+    enabled: showSetupGuide,
     queryFn: async () => {
       const result = requireServerSuccess(await getUserModels())
       return result.success ? (result.data ?? []) : []
@@ -614,9 +621,14 @@ export function OverviewDashboard() {
   const setupStatusReady = apiKeysQuery.isFetched && Boolean(user)
   const setupGuideExpanded =
     manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete)
+  const showPerformanceHealthPanel = isAdmin && performanceHealthEnabled
   const showLeftContentPanels =
-    isAdmin || showApiInfoPanel || showAnnouncementsPanel || showFAQPanel
-  const showContentPanels = showLeftContentPanels || showUptimePanel
+    showPerformanceHealthPanel ||
+    showApiInfoPanel ||
+    showAnnouncementsPanel ||
+    showFAQPanel
+  const showRightContentPanels = showUptimePanel || showUpstreamQuotaPanel
+  const showContentPanels = showLeftContentPanels || showRightContentPanels
 
   const handleSetupGuideToggle = () => {
     const nextExpanded = !setupGuideExpanded
@@ -631,7 +643,7 @@ export function OverviewDashboard() {
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Overview')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
-        {setupStatusReady && setupComplete && (
+        {showSetupGuide && setupStatusReady && setupComplete && (
           <Button
             ref={setupGuideToggleRef}
             variant='ghost'
@@ -647,8 +659,11 @@ export function OverviewDashboard() {
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         <div className='flex flex-col gap-4'>
-          <div id={setupGuideId} hidden={!setupGuideExpanded}>
-            {setupGuideExpanded && (
+          <div
+            id={setupGuideId}
+            hidden={!showSetupGuide || !setupGuideExpanded}
+          >
+            {showSetupGuide && setupGuideExpanded && (
               <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
                 <CardStaggerItem className='bg-card h-full overflow-hidden rounded-2xl border shadow-xs'>
                   <div className='relative h-full overflow-hidden p-4 sm:p-5'>
@@ -731,7 +746,7 @@ export function OverviewDashboard() {
               </CardStaggerContainer>
             )}
           </div>
-          {!setupGuideExpanded && !setupComplete && (
+          {showSetupGuide && !setupGuideExpanded && !setupComplete && (
             <CardStaggerContainer>
               <CardStaggerItem className='bg-card overflow-hidden rounded-2xl border shadow-xs'>
                 <div className='relative overflow-hidden px-4 py-3 sm:px-5'>
@@ -794,7 +809,7 @@ export function OverviewDashboard() {
               className={cn(
                 'grid grid-cols-1 gap-4',
                 showLeftContentPanels &&
-                  showUptimePanel &&
+                  showRightContentPanels &&
                   'xl:grid-cols-[minmax(0,1fr)_22rem]'
               )}
             >
@@ -808,7 +823,7 @@ export function OverviewDashboard() {
                       'lg:grid-cols-2'
                   )}
                 >
-                  {isAdmin && (
+                  {showPerformanceHealthPanel && (
                     <CardStaggerItem className='lg:col-span-2'>
                       <PerformanceHealthPanel />
                     </CardStaggerItem>
@@ -830,10 +845,19 @@ export function OverviewDashboard() {
                   )}
                 </div>
               )}
-              {showUptimePanel && (
-                <CardStaggerItem>
-                  <UptimePanel />
-                </CardStaggerItem>
+              {showRightContentPanels && (
+                <div className='flex min-w-0 flex-col gap-4'>
+                  {showUptimePanel && (
+                    <CardStaggerItem>
+                      <UptimePanel />
+                    </CardStaggerItem>
+                  )}
+                  {showUpstreamQuotaPanel && (
+                    <CardStaggerItem>
+                      <UpstreamQuotaPanel />
+                    </CardStaggerItem>
+                  )}
+                </div>
               )}
             </CardStaggerContainer>
           )}

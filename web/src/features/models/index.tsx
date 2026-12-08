@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { FundCostWorkspace } from '@/features/fund-management/components/fund-cost-workspace'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { listDeployments } from './api'
@@ -54,6 +55,7 @@ const SECTION_META: Record<
     titleKey: 'Model management',
     tabKey: 'Models',
   },
+  costs: { titleKey: 'Model Costs', tabKey: 'Model Costs' },
   vendors: { titleKey: 'Vendor management', tabKey: 'Vendors' },
   deployments: {
     titleKey: 'Deployments',
@@ -92,9 +94,16 @@ function ModelsContent() {
 
   const meta = SECTION_META[activeSection] ?? SECTION_META.metadata
 
-  let actions = <ModelsPrimaryButtons />
+  let actions: React.ReactNode = <ModelsPrimaryButtons />
   let content = <ModelsTable />
-  if (activeSection === 'vendors') {
+  if (activeSection === 'costs') {
+    actions = null
+    content = (
+      <div className='h-full overflow-y-auto'>
+        <FundCostWorkspace />
+      </div>
+    )
+  } else if (activeSection === 'vendors') {
     actions = (
       <Button
         size='sm'

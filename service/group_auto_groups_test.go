@@ -70,3 +70,71 @@ func TestGetRequestAutoGroupsDoesNotFallBackAfterPermissionChange(t *testing.T) 
 
 	assert.Empty(t, groups)
 }
+
+func TestRootRoleIgnoresUserSelectableGroups(t *testing.T) {
+	configureRequestAutoGroupsTest(t)
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
+
+	rootUsable := GetUserUsableGroups("default", common.RoleRootUser)
+	assert.Contains(t, rootUsable, "vip")
+	assert.Contains(t, rootUsable, "svip")
+	assert.Contains(t, rootUsable, "default")
+	assert.Contains(t, rootUsable, "auto")
+	// Unconfigured groups stay invisible even for root.
+	assert.NotContains(t, rootUsable, "nonexistent")
+	// A root user's own group remains usable even without a configured ratio.
+	assert.Contains(t, GetUserUsableGroups("custom", common.RoleRootUser), "custom")
+
+	// Admin and common users keep the configured restriction.
+	for _, role := range []int{common.RoleAdminUser, common.RoleCommonUser} {
+		usable := GetUserUsableGroups("default", role)
+		assert.Contains(t, usable, "default")
+		assert.NotContains(t, usable, "vip", "role %d must keep the restriction", role)
+		assert.NotContains(t, usable, "svip", "role %d must keep the restriction", role)
+		assert.False(t, IsUserSelectableGroup("default", "vip", role))
+		assert.Equal(t, []string{"default"}, GetUserAutoGroup("default", role))
+	}
+
+	// Omitting the role keeps the non-root behavior for existing callers.
+	assert.NotContains(t, GetUserUsableGroups("default"), "vip")
+
+	assert.True(t, IsUserSelectableGroup("default", "vip", common.RoleRootUser))
+	assert.Equal(t, []string{"vip", "default", "svip"}, GetUserAutoGroup("default", common.RoleRootUser))
+}
+
+func TestContextRoleDefaultsToCommonWithoutAuth(t *testing.T) {
+	ctx := newRequestAutoGroupsContext()
+
+	assert.Equal(t, common.RoleCommonUser, ContextRole(ctx))
+
+	common.SetContextKey(ctx, constant.ContextKeyUserRole, common.RoleRootUser)
+	assert.Equal(t, common.RoleRootUser, ContextRole(ctx))
+}
+
+func TestRequestChainUsesRoleFromContext(t *testing.T) {
+	configureRequestAutoGroupsTest(t)
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
+
+	// Browser-session style context: the auth middleware stores the role under
+	// ContextKeyUserRole; the relay chain must pick it up from there.
+	sessionCtx := newRequestAutoGroupsContext()
+	common.SetContextKey(sessionCtx, constant.ContextKeyUserRole, common.RoleRootUser)
+	assert.Equal(t, []string{"vip", "default", "svip"}, GetRequestAutoGroups(sessionCtx, "default"))
+
+	// API-token style context: the role comes from the token owner, and the
+	// root owner still cannot escape an explicit per-token auto-group snapshot.
+	tokenCtx := newRequestAutoGroupsContext()
+	common.SetContextKey(tokenCtx, constant.ContextKeyUserRole, common.RoleRootUser)
+	common.SetContextKey(tokenCtx, constant.ContextKeyTokenAutoGroups, []string{"vip"})
+	assert.Equal(t, []string{"vip"}, GetRequestAutoGroups(tokenCtx, "default"))
+
+	// The token snapshot cannot smuggle in a group without a configured ratio,
+	// even for the root owner.
+	common.SetContextKey(tokenCtx, constant.ContextKeyTokenAutoGroups, []string{"vip", "unconfigured"})
+	assert.Equal(t, []string{"vip"}, GetRequestAutoGroups(tokenCtx, "default"))
+
+	// Non-root owners keep the configured restriction in the same chain.
+	commonCtx := newRequestAutoGroupsContext()
+	common.SetContextKey(commonCtx, constant.ContextKeyUserRole, common.RoleCommonUser)
+	assert.Equal(t, []string{"default"}, GetRequestAutoGroups(commonCtx, "default"))
+}

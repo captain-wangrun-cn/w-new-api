@@ -15,6 +15,8 @@ type ChannelSettings struct {
 	TaskPluginKey             string `json:"task_plugin_key,omitempty"`
 	ForceFormat               bool   `json:"force_format,omitempty"`
 	ThinkingToContent         bool   `json:"thinking_to_content,omitempty"`
+	CasaGeminiFix             bool   `json:"casa_gemini_fix,omitempty"`
+	SanitizeToolSchema        bool   `json:"sanitize_tool_schema,omitempty"`
 	Proxy                     string `json:"proxy"`
 	PassThroughBodyEnabled    bool   `json:"pass_through_body_enabled,omitempty"`
 	ResponsesWebSocketEnabled bool   `json:"responses_websocket_enabled,omitempty"`
@@ -35,6 +37,19 @@ type ChannelSettings struct {
 	// TLSInsecureSkipVerify accepts upstream certificates that fail
 	// verification, such as self-signed ones, for this channel only.
 	TLSInsecureSkipVerify bool `json:"tls_insecure_skip_verify,omitempty"`
+	// RetryableErrorKeywords rewrites an upstream error to 429 when the error
+	// message contains any keyword (comma-separated, case-insensitive). Used
+	// when an upstream gateway masks 429 rate limits as other status codes.
+	RetryableErrorKeywords string `json:"retryable_error_keywords,omitempty"`
+	// RetryableErrorMaxRetries overrides the global retry limit for keyword
+	// matches. Zero inherits the global limit; retries exclude the first attempt.
+	RetryableErrorMaxRetries int `json:"retryable_error_max_retries,omitempty"`
+	// RequestTimeoutSeconds is a per-channel time-to-first-byte watchdog for
+	// the outbound upstream request. Zero means no override.
+	RequestTimeoutSeconds int `json:"request_timeout_seconds,omitempty"`
+	// MaxInputTokens caps the complete input context, including cached content.
+	// Zero leaves the channel unlimited.
+	MaxInputTokens int `json:"max_input_tokens,omitempty"`
 }
 
 // BindsTaskPlugin reports whether the channel is bound to the task plugin,
@@ -72,6 +87,12 @@ const (
 func (s *ChannelSettings) ValidateHTTPTransport() error {
 	if s == nil {
 		return nil
+	}
+	if s.MaxInputTokens < 0 || s.MaxInputTokens > 2147483647 {
+		return fmt.Errorf("Maximum input context tokens must be an integer between 0 and 2147483647")
+	}
+	if s.RetryableErrorMaxRetries < 0 || s.RetryableErrorMaxRetries > 100 {
+		return fmt.Errorf("Keyword maximum retries must be an integer between 0 and 100")
 	}
 	protocol := strings.ToLower(strings.TrimSpace(s.HTTPProtocol))
 	switch protocol {

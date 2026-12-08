@@ -19,14 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { z } from 'zod'
 
+import { Captcha } from '@/components/captcha'
 import { Dialog } from '@/components/dialog'
 import { PasswordInput } from '@/components/password-input'
-import { Turnstile } from '@/components/turnstile'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -43,8 +43,8 @@ import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
 import { registerFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
+import { useCaptcha } from '@/features/auth/hooks/use-captcha'
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
-import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
 import {
   getAffiliateCode,
   saveAffiliateCode,
@@ -62,21 +62,28 @@ export function SignUpForm({
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [verificationCode, setVerificationCode] = useState('')
+  const [affiliateCode, setAffiliateCode] = useState(() => {
+    const fromUrl = new URLSearchParams(window.location.search)
+      .get('aff')
+      ?.trim()
+    return fromUrl || getAffiliateCode()
+  })
   const [agreedToLegal, setAgreedToLegal] = useState(false)
   const [wechatCode, setWeChatCode] = useState('')
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
-  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status } = useStatus()
   const {
-    isTurnstileEnabled,
-    turnstileSiteKey,
-    turnstileToken,
-    setTurnstileToken,
-    validateTurnstile,
-  } = useTurnstile()
+    isCaptchaRequired,
+    captchaConfig,
+    captchaCredential,
+    captchaWidgetKey,
+    setCaptchaToken,
+    resetCaptcha,
+    validateCaptcha,
+  } = useCaptcha()
   const { redirectToLogin, handleLoginResult } = useAuthRedirect()
   const {
     isSending: isSendingCode,
@@ -84,8 +91,8 @@ export function SignUpForm({
     isActive,
     sendCode,
   } = useEmailVerification({
-    turnstileToken,
-    validateTurnstile,
+    captchaCredential,
+    validateCaptcha,
   })
 
   const form = useForm<z.infer<typeof registerFormSchema>>({
@@ -98,8 +105,9 @@ export function SignUpForm({
     },
   })
 
-  const emailValue = form.watch('email')
+  const emailValue = useWatch({ control: form.control, name: 'email' })
   const emailVerificationRequired = !!status?.email_verification
+  const invitationRequired = status?.register_aff_code_required === true
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
   const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
@@ -108,7 +116,7 @@ export function SignUpForm({
     status?.data?.oauth_register_enabled ??
     true
   const hasWeChatLogin = Boolean(status?.wechat_login)
-  const turnstileReady = !isTurnstileEnabled || Boolean(turnstileToken)
+  const captchaReady = !isCaptchaRequired || Boolean(captchaCredential)
 
   const wechatQrCodeUrl = useMemo(() => {
     return (
@@ -124,13 +132,12 @@ export function SignUpForm({
     )
   }, [status])
 
-  useEffect(() => {
-    if (requiresLegalConsent) {
-      setAgreedToLegal(false)
-    } else {
-      setAgreedToLegal(true)
-    }
-  }, [requiresLegalConsent])
+  const [previousRequiresLegalConsent, setPreviousRequiresLegalConsent] =
+    useState(requiresLegalConsent)
+  if (previousRequiresLegalConsent !== requiresLegalConsent) {
+    setPreviousRequiresLegalConsent(requiresLegalConsent)
+    setAgreedToLegal(!requiresLegalConsent)
+  }
 
   useEffect(() => {
     const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
@@ -145,6 +152,11 @@ export function SignUpForm({
       return
     }
 
+    if (invitationRequired && !affiliateCode.trim()) {
+      toast.error(t('A valid invitation code is required to register'))
+      return
+    }
+    saveAffiliateCode(affiliateCode.trim())
     // Validate email verification if required
     if (emailVerificationRequired) {
       if (!data.email) {
@@ -157,7 +169,11 @@ export function SignUpForm({
       }
     }
 
-    if (!validateTurnstile()) return
+    if (!validateCaptcha()) return
+
+    // The credential is valid for one request; a failed registration needs a new verification.
+    const submittedCredential = captchaCredential
+    if (isCaptchaRequired) resetCaptcha()
 
     setIsLoading(true)
     try {
@@ -167,7 +183,7 @@ export function SignUpForm({
         email: data.email || undefined,
         verification_code: verificationCode || undefined,
         aff_code: getAffiliateCode(),
-        turnstile: turnstileToken,
+        captcha: submittedCredential,
       })
 
       if (res?.success) {
@@ -186,10 +202,8 @@ export function SignUpForm({
   }
 
   async function handleSendVerificationCode() {
-    if (await sendCode(emailValue || '')) {
-      setTurnstileToken('')
-      setTurnstileWidgetKey((current) => current + 1)
-    }
+    // The credential was consumed by sending the code; registration needs a new one.
+    if (await sendCode(emailValue || '')) resetCaptcha()
   }
 
   const handleOpenWeChatDialog = () => {
@@ -266,6 +280,24 @@ export function SignUpForm({
           )}
         />
 
+        {invitationRequired && (
+          <div className='grid gap-2'>
+            <Label htmlFor='registration-affiliate-code'>
+              {t('Invitation Code')}
+            </Label>
+            <Input
+              id='registration-affiliate-code'
+              value={affiliateCode}
+              maxLength={32}
+              required
+              onChange={(event) => {
+                setAffiliateCode(event.target.value)
+                saveAffiliateCode(event.target.value.trim())
+              }}
+            />
+          </div>
+        )}
+
         {/* Password Field */}
         <FormField
           control={form.control}
@@ -340,7 +372,7 @@ export function SignUpForm({
                   isSendingCode ||
                   isActive ||
                   !emailValue ||
-                  !turnstileReady
+                  !captchaReady
                 }
                 onClick={handleSendVerificationCode}
               >
@@ -350,13 +382,13 @@ export function SignUpForm({
           </>
         )}
 
-        {/* Turnstile */}
-        {isTurnstileEnabled && (
+        {/* Human verification */}
+        {captchaConfig && (
           <div className='mt-2'>
-            <Turnstile
-              key={turnstileWidgetKey}
-              siteKey={turnstileSiteKey}
-              onVerify={setTurnstileToken}
+            <Captcha
+              key={captchaWidgetKey}
+              config={captchaConfig}
+              onVerify={setCaptchaToken}
             />
           </div>
         )}
@@ -375,7 +407,7 @@ export function SignUpForm({
           disabled={
             isLoading ||
             (requiresLegalConsent && !agreedToLegal) ||
-            !turnstileReady
+            !captchaReady
           }
         >
           {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
@@ -385,7 +417,11 @@ export function SignUpForm({
         {oauthRegisterEnabled && (
           <OAuthProviders
             status={status}
-            disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
+            disabled={
+              isLoading ||
+              (requiresLegalConsent && !agreedToLegal) ||
+              (invitationRequired && !affiliateCode.trim())
+            }
             onWeChatLogin={hasWeChatLogin ? handleOpenWeChatDialog : undefined}
             isWeChatLoading={isWeChatSubmitting}
             className='pt-2'

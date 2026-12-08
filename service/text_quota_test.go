@@ -29,6 +29,79 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestFundCostExpressionRecordsRootOnlyActualUsage(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	previous := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = previous })
+	require.NoError(t, db.AutoMigrate(&model.FundModelCost{}))
+	multiplier := 0.5
+	cost := &model.FundModelCost{ModelName: "cost-fixture", PriceType: model.FundModelPriceTypeExpr, BillingExpr: `tier("base", p * 2 + c * 4 + cr * 0.2) * (param("priority") == true ? 2 : 1)`, ExprUnitCost: 3, Multiplier: &multiplier, Source: "manual"}
+	require.NoError(t, model.CreateFundModelCost(cost))
+	info := &relaycommon.RelayInfo{OriginModelName: "cost-fixture", BillingRequestInput: &billingexpr.RequestInput{Body: []byte(`{"priority":true}`)}}
+	other := model.NewLogOther()
+	AppendFundExpressionCost(nil, info, other, &dto.Usage{PromptTokens: 1000, CompletionTokens: 100, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 200}}, false)
+	var payload map[string]any
+	require.NoError(t, common.Unmarshal([]byte(other.JSONString()), &payload))
+	root, ok := payload["root_info"].(map[string]any)
+	require.True(t, ok)
+	assert.InDelta(t, 0.00612, root["fund_cost_cny"], 1e-12)
+	assert.Equal(t, 1.0, root["fund_cost_recorded"])
+	assert.NotContains(t, payload, "fund_cost_cny")
+	assert.NotContains(t, other.JSONString(), "priority", "request body must not be persisted")
+}
+
+func TestFundTaskCostUsesMeasuredFacts(t *testing.T) {
+	for _, dialect := range []common.DatabaseType{common.DatabaseTypeSQLite, common.DatabaseTypeMySQL, common.DatabaseTypePostgreSQL} {
+		t.Run(string(dialect), func(t *testing.T) {
+			var driver gorm.Dialector = sqlite.Open(":memory:")
+			if dialect == common.DatabaseTypeMySQL {
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN not configured")
+				}
+				driver = mysql.Open(dsn)
+			}
+			if dialect == common.DatabaseTypePostgreSQL {
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			oldDB, oldLogDB := model.DB, model.LOG_DB
+			model.DB, model.LOG_DB = db, db
+			t.Cleanup(func() { model.DB, model.LOG_DB = oldDB, oldLogDB })
+			require.NoError(t, db.AutoMigrate(&model.FundModelCost{}, &model.Log{}))
+			require.NoError(t, model.CreateFundModelCost(&model.FundModelCost{ModelName: "cost-task", PriceType: "expression", BillingExpr: `tier("base", u("seconds") * 0.2)`, UsageSchema: `{"seconds":{"type":"number","unit":"second"}}`, ExprUnitCost: 3, Source: "manual"}))
+			other := model.NewLogOther()
+			other.SetPublic("task_id", "fund-measured")
+			other.SetRoot("fund_cost_cny", 1.2)
+			other.SetRoot("fund_cost_recorded", 1)
+			entry := model.Log{UserId: 1, ChannelId: 1, Type: model.LogTypeConsume, ModelName: "cost-task", Quota: 200, Other: other.JSONString()}
+			require.NoError(t, db.Create(&entry).Error)
+			task := &model.Task{TaskID: "fund-measured", UserId: 1, ChannelId: 1, Status: model.TaskStatusSuccess, Properties: model.Properties{OriginModelName: "cost-task"}, PrivateData: model.TaskPrivateData{BillingContext: &model.TaskBillingContext{TieredSnapshot: &billingexpr.BillingSnapshot{UsageFacts: map[string]any{"seconds": 2.0}}}}}
+			RecordFundTaskCost(task, map[string]any{"seconds": 5.0})
+			require.NoError(t, db.First(&entry, entry.Id).Error)
+			var payload map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(entry.Other, &payload))
+			assert.InDelta(t, 3.0, payload["root_info"].(map[string]any)["fund_cost_cny"], 1e-12)
+			task.Status = model.TaskStatusFailure
+			RecordFundTaskCost(task, nil)
+			require.NoError(t, db.First(&entry, entry.Id).Error)
+			require.NoError(t, common.UnmarshalJsonStr(entry.Other, &payload))
+			assert.Equal(t, 0.0, payload["root_info"].(map[string]any)["fund_cost_cny"])
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			require.NoError(t, db.Migrator().DropTable(&model.FundModelCost{}, &model.Log{}))
+			require.NoError(t, sqlDB.Close())
+		})
+	}
+}
+
 // The configured DSNs must point at isolated test databases. Each dialect runs
 // the real reservation, settlement and log paths with the same billing cases.
 func TestFixedPriceBillingDatabaseMatrix(t *testing.T) {

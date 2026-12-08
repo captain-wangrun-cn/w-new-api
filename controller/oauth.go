@@ -516,6 +516,10 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	if affiliateCode != "" {
 		inviterId, _ = model.GetUserIdByAffCode(affiliateCode)
 	}
+	if common.RegisterAffCodeRequired && inviterId == 0 {
+		return nil, nil, common.NewMessage("A valid invitation code is required to register")
+	}
+	user.InviterId = inviterId
 
 	// Use transaction to ensure user creation and OAuth binding are atomic
 	if genericProvider, ok := provider.(*oauth.GenericOAuthProvider); ok {
@@ -618,6 +622,8 @@ func (e *OAuthLegacyBindingNotConfirmedError) Error() string {
 // handleOAuthError handles OAuth errors and returns a web console message
 func handleOAuthError(c *gin.Context, err error) {
 	switch e := err.(type) {
+	case *common.Message:
+		common.ApiError(c, e)
 	case *oauth.OAuthError:
 		common.ApiError(c, e.Message)
 	case *oauth.AccessDeniedError:

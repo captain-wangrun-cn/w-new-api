@@ -77,6 +77,17 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		setTaskImageCount(other, info.PriceData.OtherRatios()["image_count"])
 	}
 	appendTaskLogInfo(task, other)
+	AppendFundExpressionCost(c, info, other, nil, false)
+	if task != nil && (task.Status == model.TaskStatusFailure || task.Status == model.TaskStatusSuccess) {
+		if root, ok := other.Snapshot()["root_info"].(map[string]any); ok && root["fund_cost_recorded"] != nil {
+			amount := root["fund_cost_cny"]
+			if task.Status == model.TaskStatusFailure {
+				amount = 0.0
+				other.SetRoot("fund_cost_cny", amount)
+			}
+			other.SetRoot("fund_cost_settled_cny", amount)
+		}
+	}
 	attachQuotaSaturation(c, info, other)
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
 		ChannelId: info.ChannelId,

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 import { getNotice } from '@/lib/api'
@@ -96,7 +96,7 @@ export function useNotifications() {
     lastReadNotice,
     markNoticeRead,
     markAnnouncementsRead,
-    isAnnouncementRead,
+    readAnnouncementKeys,
   } = useNotificationStore()
 
   // Extract notice content
@@ -112,7 +112,7 @@ export function useNotifications() {
     const announcementsUnread = announcements.filter(
       (item: Record<string, unknown>) => {
         const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
+        return !readAnnouncementKeys.includes(key)
       }
     ).length
 
@@ -121,7 +121,40 @@ export function useNotifications() {
       announcements: announcementsUnread,
       total: noticeUnread + announcementsUnread,
     }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
+  }, [
+    noticeContent,
+    lastReadNotice,
+    announcements,
+    readAnnouncementKeys,
+  ])
+
+  if (!noticeLoading && !statusLoading && !popoverOpen && unreadCounts.total > 0) {
+    setActiveTab(unreadCounts.notice > 0 ? 'notice' : 'announcements')
+    setPopoverOpen(true)
+  }
+
+  useEffect(() => {
+    if (!popoverOpen) return
+    if (
+      activeTab === 'notice' &&
+      noticeContent &&
+      noticeContent !== lastReadNotice
+    ) {
+      markNoticeRead(noticeContent)
+    }
+    if (activeTab === 'announcements' && unreadCounts.announcements > 0) {
+      markAnnouncementsRead(announcements.map(getAnnouncementKey))
+    }
+  }, [
+    popoverOpen,
+    activeTab,
+    noticeContent,
+    lastReadNotice,
+    announcements,
+    unreadCounts.announcements,
+    markNoticeRead,
+    markAnnouncementsRead,
+  ])
 
   const markAnnouncementsAsRead = () => {
     if (announcements.length > 0) {
@@ -137,7 +170,7 @@ export function useNotifications() {
     const nextTab = tab || activeTab
 
     // Mark currently visible content as read when opening the notification center
-    if (noticeContent) {
+    if (nextTab === 'notice' && noticeContent) {
       markNoticeRead(noticeContent)
     }
     if (nextTab === 'announcements') {

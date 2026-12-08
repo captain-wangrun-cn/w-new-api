@@ -478,9 +478,17 @@ func (s *GeminiToChatStreamState) preparePartialFunctionCalls(response *dto.Gemi
 		parts := make([]dto.GeminiPart, 0, len(candidate.Content.Parts))
 		for _, part := range candidate.Content.Parts {
 			call := part.FunctionCall
-			if call == nil || (s.partialToolByCandidate[candidate.Index] == nil && call.WillContinue == nil && len(call.PartialArgs) == 0) {
+			if call == nil {
 				parts = append(parts, part)
 				continue
+			}
+			current := s.partialToolByCandidate[candidate.Index]
+			if current == nil && call.WillContinue == nil && len(call.PartialArgs) == 0 {
+				parts = append(parts, part)
+				continue
+			}
+			if current == nil && strings.TrimSpace(call.FunctionName) == "" {
+				return nil, fmt.Errorf("candidate %d started a partial function call without a name", candidate.Index)
 			}
 			completed, ready, err := s.appendPartialFunctionCall(candidate.Index, call)
 			if err != nil {

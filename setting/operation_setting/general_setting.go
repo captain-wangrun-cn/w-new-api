@@ -20,6 +20,10 @@ type GeneralSetting struct {
 	CustomCurrencySymbol string `json:"custom_currency_symbol"`
 	// 自定义货币与美元汇率（1 USD = X Custom）
 	CustomCurrencyExchangeRate float64 `json:"custom_currency_exchange_rate"`
+	// Model marketplace presentation only; never used by wallet or settlement.
+	PricingConversionEnabled bool    `json:"pricing_conversion_enabled"`
+	PricingCurrencySymbol    string  `json:"pricing_currency_symbol"`
+	PricingCurrencyRate      float64 `json:"pricing_currency_rate"`
 }
 
 // 默认配置
@@ -30,6 +34,9 @@ var generalSetting = GeneralSetting{
 	QuotaDisplayType:           QuotaDisplayTypeUSD,
 	CustomCurrencySymbol:       "¤",
 	CustomCurrencyExchangeRate: 1.0,
+	PricingConversionEnabled:   false,
+	PricingCurrencySymbol:      "¥",
+	PricingCurrencyRate:        1.0,
 }
 
 func init() {

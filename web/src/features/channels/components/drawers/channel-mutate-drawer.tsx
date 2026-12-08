@@ -298,10 +298,15 @@ const SENSITIVE_FORM_FIELDS = [
   'azure_responses_version',
   'force_format',
   'thinking_to_content',
+  'sanitize_tool_schema',
   'proxy',
   'http_protocol',
   'http2_connection_shards',
   'tls_insecure_skip_verify',
+  'retryable_error_keywords',
+  'retryable_error_max_retries',
+  'request_timeout_seconds',
+  'max_input_tokens',
   'pass_through_body_enabled',
   'responses_websocket_enabled',
   'system_prompt',
@@ -1818,6 +1823,120 @@ export function ChannelMutateDrawer({
     />
   )
 
+  const retryableErrorKeywordsField = (
+    <FormField
+      control={form.control}
+      name='retryable_error_keywords'
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('Retryable Error Keywords')}</FormLabel>
+          <FormControl>
+            <Input
+              placeholder={t('e.g. too_many_requests, rate limit')}
+              {...field}
+            />
+          </FormControl>
+          <FormDescription>
+            {t(
+              'Comma-separated keywords. When an upstream error message matches one, its status code is rewritten to 429 so automatic retry kicks in. Useful when an upstream gateway masks rate limits as other errors.'
+            )}
+          </FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  )
+
+  const retryableErrorMaxRetriesField = (
+    <FormField
+      control={form.control}
+      name='retryable_error_max_retries'
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('Retryable Error Max Retries')}</FormLabel>
+          <FormControl>
+            <Input
+              type='number'
+              min={0}
+              max={100}
+              step={1}
+              placeholder='0'
+              {...field}
+              onChange={(e) => field.onChange(Number(e.target.value) || 0)}
+            />
+          </FormControl>
+          <FormDescription>
+            {t(
+              'Total retry limit (not counting the first attempt) when an upstream error matches the keywords above. 0 follows the global retry setting; the limit may exceed it. Range 0-100. Ignored when no keywords are set.'
+            )}
+          </FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  )
+
+  const requestTimeoutField = (
+    <FormField
+      control={form.control}
+      name='request_timeout_seconds'
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('Request Timeout (seconds)')}</FormLabel>
+          <FormControl>
+            <Input
+              type='number'
+              min={0}
+              placeholder='0'
+              {...field}
+              onChange={(e) => field.onChange(Number(e.target.value) || 0)}
+            />
+          </FormControl>
+          <FormDescription>
+            {t(
+              'Cut off the upstream request if no response headers arrive within this many seconds, then retry. 0 disables. Long streaming output after headers is not affected.'
+            )}
+          </FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  )
+
+  const maxInputTokensField = (
+    <FormField
+      control={form.control}
+      name='max_input_tokens'
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('Maximum input context tokens')}</FormLabel>
+          <FormControl>
+            <Input
+              type='number'
+              min={0}
+              max={2147483647}
+              step={1}
+              placeholder='0'
+              {...field}
+              onChange={(e) => field.onChange(Number(e.target.value) || 0)}
+            />
+          </FormControl>
+          <FormDescription>
+            {t(
+              'Total input tokens including cached content. Requests above this limit are rejected before forwarding. 0 means unlimited.'
+            )}
+          </FormDescription>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Counted with a local token estimate. External cachedContent, previous_response_id, stored prompts, and realtime sessions cannot be counted locally and are rejected while a limit is set.'
+            )}
+          </p>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  )
+
   const systemPromptFields = (
     <FormField
       control={form.control}
@@ -1917,6 +2036,56 @@ export function ChannelMutateDrawer({
             <Switch
               disabled={sensitiveLocked}
               checked={field.value}
+              onCheckedChange={field.onChange}
+            />
+          </FormControl>
+        </FormItem>
+      )}
+    />
+  )
+
+  const casaGeminiFixField = currentType === 24 && (
+    <FormField
+      control={form.control}
+      name='casa_gemini_fix'
+      render={({ field }) => (
+        <FormItem className='flex items-center justify-between px-4 py-3'>
+          <div className='space-y-0.5'>
+            <FormLabel>{t('casa gemini修复')}</FormLabel>
+            <FormDescription>
+              {t('Enable Gemini partial function-call arguments streaming')}
+            </FormDescription>
+          </div>
+          <FormControl>
+            <Switch
+              disabled={sensitiveLocked}
+              checked={field.value === true}
+              onCheckedChange={field.onChange}
+            />
+          </FormControl>
+        </FormItem>
+      )}
+    />
+  )
+
+  const sanitizeToolSchemaField = (
+    <FormField
+      control={form.control}
+      name='sanitize_tool_schema'
+      render={({ field }) => (
+        <FormItem className='flex items-center justify-between px-4 py-3'>
+          <div className='space-y-0.5'>
+            <FormLabel>{t('Sanitize Tool Schema')}</FormLabel>
+            <FormDescription>
+              {t(
+                'Remove null fields such as "required": null from tool parameter JSON schemas before forwarding upstream'
+              )}
+            </FormDescription>
+          </div>
+          <FormControl>
+            <Switch
+              disabled={sensitiveLocked}
+              checked={field.value === true}
               onCheckedChange={field.onChange}
             />
           </FormControl>
@@ -4758,6 +4927,8 @@ export function ChannelMutateDrawer({
                 {formatFields}
                 {ollamaOpenAIChatFields}
                 {thinkingFields}
+                {casaGeminiFixField}
+                {sanitizeToolSchemaField}
                 {currentType !== CHANNEL_TYPE_ADVANCED_CUSTOM &&
                   passthroughFields}
                 {systemPromptFields}
@@ -4791,6 +4962,10 @@ export function ChannelMutateDrawer({
                 {httpProtocolFields}
                 {httpShardsFields}
                 {tlsInsecureSkipVerifyFields}
+                {retryableErrorKeywordsField}
+                {retryableErrorMaxRetriesField}
+                {requestTimeoutField}
+                {maxInputTokensField}
               </fieldset>
             </div>
             {upstreamModelDetectionFields}

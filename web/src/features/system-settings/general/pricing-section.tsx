@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useMemo } from 'react'
 import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -71,6 +72,28 @@ const createPricingSchema = (t: (key: string) => string) =>
           .number()
           .min(0.0001, t('Exchange rate must be greater than 0'))
           .optional(),
+        pricing_conversion_enabled: z.boolean().default(false),
+        pricing_currency_symbol: z
+          .string()
+          .trim()
+          .min(1, t('Currency symbol must contain between 1 and 8 characters'))
+          .max(8, t('Currency symbol must contain between 1 and 8 characters'))
+          .refine(
+            (value) => !/[\r\n\t]/.test(value),
+            t('Currency symbol must contain between 1 and 8 characters')
+          )
+          .default('¥'),
+        pricing_currency_rate: z.coerce
+          .number()
+          .min(
+            0.000001,
+            t('Conversion rate must be between 0.000001 and 1000000')
+          )
+          .max(
+            1000000,
+            t('Conversion rate must be between 0.000001 and 1000000')
+          )
+          .default(1),
       }),
     })
     .superRefine((data, ctx) => {
@@ -106,6 +129,17 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
   const updateOption = useUpdateOption()
 
   const pricingSchema = createPricingSchema(t)
+  const formDefaults = useMemo(() => {
+    const rate = defaultValues.general_setting.pricing_currency_rate
+    return {
+      ...defaultValues,
+      general_setting: {
+        ...defaultValues.general_setting,
+        // Keep stored target/site rates compatible; the form uses site/target.
+        pricing_currency_rate: Number.isFinite(rate) && rate > 0 ? 1 / rate : 1,
+      },
+    }
+  }, [defaultValues])
 
   const { form, handleSubmit, handleReset, isDirty, isSubmitting } =
     useSettingsForm<PricingFormValues>({
@@ -114,7 +148,7 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
         unknown,
         PricingFormValues
       >,
-      defaultValues,
+      defaultValues: formDefaults,
       onSubmit: async (_data, changedFields) => {
         for (const [key, value] of Object.entries(changedFields)) {
           if (value === undefined || value === null) continue
@@ -125,7 +159,13 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
           if (typeof value === 'boolean') {
             serialized = String(value)
           } else if (typeof value === 'number') {
-            serialized = Number.isFinite(value) ? String(value) : '0'
+            const storedValue =
+              key === 'general_setting.pricing_currency_rate'
+                ? 1 / value
+                : value
+            serialized = Number.isFinite(storedValue)
+              ? String(storedValue)
+              : '0'
           }
 
           await updateOption.mutateAsync({
@@ -238,9 +278,7 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
                     <FormLabel>
                       {displayType === 'CNY'
                         ? t('CNY per USD')
-                        : displayType === 'USD'
-                          ? t('USD Exchange Rate')
-                          : t('USD Exchange Rate')}
+                        : t('USD Exchange Rate')}
                     </FormLabel>
                     <FormControl>
                       <Input
@@ -347,6 +385,75 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
                 )}
               />
             )}
+
+            <FormField
+              control={form.control}
+              name='general_setting.pricing_conversion_enabled'
+              render={({ field }) => (
+                <SettingsSwitchItem>
+                  <SettingsSwitchContent>
+                    <FormLabel>{t('Model marketplace conversion')}</FormLabel>
+                    <FormDescription>
+                      {t(
+                        'Use a separate display conversion for recharge prices. Wallets, payments and billing are unchanged.'
+                      )}
+                    </FormDescription>
+                  </SettingsSwitchContent>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                </SettingsSwitchItem>
+              )}
+            />
+            <div className='grid gap-4 sm:grid-cols-2'>
+              <FormField
+                control={form.control}
+                name='general_setting.pricing_currency_symbol'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Marketplace target currency symbol')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input {...field} maxLength={8} placeholder='¥' />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Currency symbol shown for converted model prices')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='general_setting.pricing_currency_rate'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Site currency units per target currency unit')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={0.000001}
+                        max={1000000}
+                        step='any'
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        '1 target currency unit equals this many site currency units'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
             <FormField
               control={form.control}

@@ -429,6 +429,7 @@ export interface GetLogsParams {
   page_size?: number
   type?: number
   username?: string
+  exclude_self?: boolean
   token_name?: string
   model_name?: string
   start_timestamp?: number
@@ -453,6 +454,7 @@ export interface GetLogsResponse {
 export interface GetLogStatsParams {
   type?: number
   username?: string
+  exclude_self?: boolean
   token_name?: string
   model_name?: string
   start_timestamp?: number
@@ -477,6 +479,7 @@ export interface GetMidjourneyLogsParams {
   p?: number
   page_size?: number
   channel_id?: string
+  exclude_self?: boolean
   mj_id?: string
   start_timestamp?: number
   end_timestamp?: number
@@ -490,6 +493,7 @@ export interface GetTaskLogsParams {
   p?: number
   page_size?: number
   channel_id?: string
+  exclude_self?: boolean
   task_id?: string
   start_timestamp?: number
   end_timestamp?: number
@@ -505,6 +509,7 @@ export interface GetTaskLogsParams {
 export interface FetchLogsConfig {
   logCategory: LogCategory
   isAdmin: boolean
+  excludeSelf?: boolean
   page: number
   pageSize: number
   searchParams: Record<string, unknown>

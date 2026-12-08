@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import { buildCaptchaParams, type CaptchaCredential } from '@/lib/captcha'
 import type { CustomOAuthBinding } from '@/lib/oauth'
 import { authRequestOptions, authResult } from '@/lib/secure-verification'
 import type { LoginSession } from '@/stores/auth-store'
@@ -95,6 +96,26 @@ export async function updateUserLanguage(
   language: string
 ): Promise<ApiResponse> {
   const res = await api.put('/api/user/self', { language })
+  return res.data
+}
+
+/**
+ * Update user display name (nickname). An empty value resets it to the username.
+ */
+export async function updateUserDisplayName(
+  displayName: string
+): Promise<ApiResponse<{ display_name: string }>> {
+  const res = await api.put('/api/user/self', { display_name: displayName })
+  return res.data
+}
+
+/**
+ * Update user avatar URL or image data URI
+ */
+export async function updateUserAvatar(
+  avatar: string
+): Promise<ApiResponse<{ avatar: string }>> {
+  const res = await api.put('/api/user/self', { avatar })
   return res.data
 }
 
@@ -297,11 +318,10 @@ export async function getCheckinStatus(
  * Perform daily checkin
  */
 export async function performCheckin(
-  turnstileToken?: string
+  captcha?: CaptchaCredential
 ): Promise<ApiResponse<CheckinResponse>> {
-  const url = turnstileToken
-    ? `/api/user/checkin?turnstile=${encodeURIComponent(turnstileToken)}`
-    : '/api/user/checkin'
-  const res = await api.post(url)
+  const res = await api.post('/api/user/checkin', undefined, {
+    params: buildCaptchaParams(captcha),
+  })
   return res.data
 }

@@ -30,6 +30,7 @@ type Midjourney struct {
 
 // TaskQueryParams 用于包含所有搜索条件的结构体，可以根据需求添加更多字段
 type TaskQueryParams struct {
+	ExcludeUserId  int
 	ChannelID      string
 	MjID           string
 	StartTimestamp string
@@ -71,6 +72,9 @@ func GetAllTasks(startIdx int, num int, queryParams TaskQueryParams) []*Midjourn
 	query := DB
 
 	// 添加过滤条件
+	if queryParams.ExcludeUserId != 0 {
+		query = query.Where("user_id <> ?", queryParams.ExcludeUserId)
+	}
 	if queryParams.ChannelID != "" {
 		query = query.Where("channel_id = ?", queryParams.ChannelID)
 	}
@@ -215,6 +219,9 @@ func MjBulkUpdateByTaskIds(taskIDs []int, params map[string]any) error {
 func CountAllTasks(queryParams TaskQueryParams) int64 {
 	var total int64
 	query := DB.Model(&Midjourney{})
+	if queryParams.ExcludeUserId != 0 {
+		query = query.Where("user_id <> ?", queryParams.ExcludeUserId)
+	}
 	if queryParams.ChannelID != "" {
 		query = query.Where("channel_id = ?", queryParams.ChannelID)
 	}

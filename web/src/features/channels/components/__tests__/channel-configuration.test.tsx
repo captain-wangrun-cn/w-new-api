@@ -2933,3 +2933,233 @@ test('AWS interface selection is disabled without sensitive channel write permis
     await screen.findByRole('combobox', { name: 'AWS API' })
   ).toBeDisabled()
 })
+
+test('saved retryable keywords and max retries round-trip, and clearing the keywords drops the retry limit', async () => {
+  editingChannel = {
+    ...editingChannel,
+    setting: JSON.stringify({
+      retryable_error_keywords: 'rate limit',
+      retryable_error_max_retries: 5,
+    }),
+  }
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  const keywords = screen.getByRole('textbox', {
+    name: 'Retryable Error Keywords',
+  })
+  const maxRetries = screen.getByRole('spinbutton', {
+    name: 'Retryable Error Max Retries',
+  })
+  expect(keywords).toHaveValue('rate limit')
+  expect(maxRetries).toHaveValue(5)
+  expect(
+    screen.getByRole('tab', { name: /Other Settings/ })
+  ).toHaveAccessibleName(/Configured/)
+
+  // Saving an explicit limit above the global default is allowed.
+  fireEvent.change(maxRetries, { target: { value: '30' } })
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const firstPut = put.mock.calls[0]
+  if (!firstPut) throw new Error('put was not called')
+  expect(
+    JSON.parse((firstPut[1] as { setting: string }).setting)
+  ).toMatchObject({
+    retryable_error_keywords: 'rate limit',
+    retryable_error_max_retries: 30,
+  })
+
+  // Clearing the keywords makes the limit moot; both keys leave the JSON.
+  cleanup()
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  editingChannel = {
+    ...editingChannel,
+    setting: JSON.stringify({
+      retryable_error_keywords: 'rate limit',
+      retryable_error_max_retries: 30,
+    }),
+  }
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Retryable Error Keywords' }),
+    { target: { value: '' } }
+  )
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Retryable Error Max Retries' }),
+    { target: { value: '0' } }
+  )
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const lastPut = put.mock.calls.at(-1)
+  if (!lastPut) throw new Error('put was not called')
+  const setting = JSON.parse((lastPut[1] as { setting: string }).setting)
+  expect(setting).not.toHaveProperty('retryable_error_keywords')
+  expect(setting).not.toHaveProperty('retryable_error_max_retries')
+})
+
+test('a retryable max retries value outside 0-100 reports a field error without submitting', async () => {
+  const put = vi.spyOn(api, 'put')
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Retryable Error Keywords' }),
+    { target: { value: 'rate limit' } }
+  )
+  const maxRetries = screen.getByRole('spinbutton', {
+    name: 'Retryable Error Max Retries',
+  })
+  fireEvent.change(maxRetries, { target: { value: '150' } })
+  // The native number input (max=100) would block submission before React
+  // Hook Form runs, so submit the form programmatically to exercise the
+  // zod schema path.
+  const form = screen.getByLabelText('Retryable Error Keywords').closest('form')
+  if (!form) throw new Error('channel form not found')
+  fireEvent.submit(form)
+  await waitFor(() =>
+    expect(maxRetries).toHaveAttribute('aria-invalid', 'true')
+  )
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.change(maxRetries, { target: { value: '3' } })
+  await waitFor(() =>
+    expect(maxRetries).not.toHaveAttribute('aria-invalid', 'true')
+  )
+})
+
+test('retryable keyword fields follow the sensitive write lock like the rest of the extra settings', async () => {
+  editingChannel = {
+    ...editingChannel,
+    setting: '{"retryable_error_keywords":"rate limit"}',
+  }
+  useAuthStore.setState({
+    auth: {
+      ...originalAuth,
+      user: {
+        id: 10,
+        username: 'operator',
+        role: ROLE.ADMIN,
+        permissions: {
+          admin_permissions: { channel: { read: true, write: true } },
+        },
+      },
+    },
+  })
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  const keywords = screen.getByRole('textbox', {
+    name: 'Retryable Error Keywords',
+  })
+  expect(keywords).toBeDisabled()
+  expect(keywords).toHaveValue('rate limit')
+  expect(
+    screen.getByRole('spinbutton', { name: 'Retryable Error Max Retries' })
+  ).toBeDisabled()
+})
+
+test('a saved max_input_tokens is restored, marks Other Settings, and saves the edited limit in the channel setting', async () => {
+  editingChannel = {
+    ...editingChannel,
+    setting: '{"max_input_tokens":128000}',
+  }
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  const otherTab = screen.getByRole('tab', { name: /Other Settings/ })
+  expect(otherTab).toHaveAccessibleName(/Configured/)
+  await user.click(otherTab)
+  const field = screen.getByRole('spinbutton', {
+    name: 'Maximum input context tokens',
+  })
+  expect(field).toHaveValue(128000)
+  expect(
+    screen.getByText(
+      'Total input tokens including cached content. Requests above this limit are rejected before forwarding. 0 means unlimited.'
+    )
+  ).toBeVisible()
+  expect(
+    screen.getByText(
+      'Counted with a local token estimate. External cachedContent, previous_response_id, stored prompts, and realtime sessions cannot be counted locally and are rejected while a limit is set.'
+    )
+  ).toBeVisible()
+
+  fireEvent.change(field, { target: { value: '200000' } })
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as {
+    setting: string
+    max_input_tokens?: number
+  }
+  expect(JSON.parse(payload.setting)).toMatchObject({
+    max_input_tokens: 200000,
+  })
+  expect(payload).not.toHaveProperty('max_input_tokens')
+})
+
+test('entering a positive max_input_tokens marks Other Settings as configured and zero omits the key', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  const otherTab = screen.getByRole('tab', { name: /Other Settings/ })
+  expect(otherTab).not.toHaveAccessibleName(/Configured/)
+  await user.click(otherTab)
+  const field = screen.getByRole('spinbutton', {
+    name: 'Maximum input context tokens',
+  })
+  expect(field).toHaveValue(0)
+  fireEvent.change(field, { target: { value: '64000' } })
+  expect(otherTab).toHaveAccessibleName(/Configured/)
+  expect(
+    within(
+      screen.getByRole('group', { name: 'Channel Extra Settings' })
+    ).getByRole('img', { name: 'Configured' })
+  ).toBeVisible()
+
+  fireEvent.change(field, { target: { value: '0' } })
+  expect(otherTab).not.toHaveAccessibleName(/Configured/)
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as { setting: string }
+  expect(JSON.parse(payload.setting)).not.toHaveProperty('max_input_tokens')
+})
+
+test('a max_input_tokens value above 2147483647 reports a field error without submitting', async () => {
+  const put = vi.spyOn(api, 'put')
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  const field = screen.getByRole('spinbutton', {
+    name: 'Maximum input context tokens',
+  })
+  fireEvent.change(field, { target: { value: '2147483648' } })
+  const form = field.closest('form')
+  if (!form) throw new Error('channel form not found')
+  fireEvent.submit(form)
+  await waitFor(() => expect(field).toHaveAttribute('aria-invalid', 'true'))
+  expect(put).not.toHaveBeenCalled()
+  expect(
+    screen.getByText(
+      'Maximum input context tokens must be an integer between 0 and 2147483647'
+    )
+  ).toBeVisible()
+  fireEvent.change(field, { target: { value: '2147483647' } })
+  await waitFor(() => expect(field).not.toHaveAttribute('aria-invalid', 'true'))
+})
